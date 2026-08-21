@@ -846,6 +846,7 @@ def api_scored_photos():
         photos = []
         for r in rows:
             photos.append({
+                "file_hash": r["file_hash"],
                 "file_name": r["file_name"],
                 "file_path": r["file_path"],
                 "score": r["vlm_score"],
@@ -860,6 +861,53 @@ def api_scored_photos():
         return jsonify({"photos": photos, "total": total, "scenes": scenes})
     except Exception as e:
         return jsonify({"photos": [], "total": 0, "scenes": [], "error": str(e)}), 500
+
+@app.route("/api/photo/thumb")
+def api_photo_thumb():
+    """按文件哈希返回照片缩略图。
+
+    仅允许数据库中已登记的路径（防路径穿越），缩略图实时生成并缓存 24h。
+    """
+    from io import BytesIO
+    fhash = (request.args.get("hash") or "").strip()
+    if not fhash:
+        return ("missing hash", 400)
+
+    cfg = load_config()
+    db_path = Path(cfg.get("paths", {}).get("score_db", ""))
+    if not db_path.exists():
+        return ("db not found", 404)
+
+    conn = sqlite3.connect(str(db_path), timeout=10)
+    try:
+        row = conn.execute(
+            "SELECT file_path FROM photo_scores WHERE file_hash = ?", (fhash,)
+        ).fetchone()
+    finally:
+        conn.close()
+    if not row:
+        return ("not found", 404)
+
+    # 相对路径拼接 photo_dir（与评分流程保持一致）
+    path = row[0]
+    if path and not os.path.isabs(path):
+        path = os.path.normpath(os.path.join(cfg.get("paths", {}).get("photo_dir", ""), path))
+    if not os.path.isfile(path):
+        return ("file missing", 404)
+
+    try:
+        from PIL import Image
+        img = Image.open(path)
+        img = img.convert("RGB")
+        img.thumbnail((320, 320))
+        buf = BytesIO()
+        img.save(buf, format="JPEG", quality=75, optimize=True)
+    except Exception:
+        return ("thumbnail error", 500)
+
+    resp = app.response_class(buf.getvalue(), mimetype="image/jpeg")
+    resp.headers["Cache-Control"] = "public, max-age=86400"
+    return resp
 
 # ─── 健康检查 API ──────────────────────────────────────────────
 

@@ -1673,6 +1673,14 @@ function _fetchGallery() {
         
         const scoreColor = p.score >= 8 ? 'var(--green)' : p.score >= 6 ? 'var(--yellow)' : 'var(--red)';
         
+        const thumb = p.file_hash
+          ? `<div style="border:1px solid var(--border);border-radius:3px;overflow:hidden;background:#030509;">
+               <img src="/api/photo/thumb?hash=${encodeURIComponent(p.file_hash)}" loading="lazy" alt=""
+                    style="display:block;width:100%;height:150px;object-fit:cover;"
+                    onerror="this.parentElement.style.display='none'">
+             </div>`
+          : '';
+
         card.innerHTML = `
           <div style="display:flex;justify-content:space-between;align-items:start;">
             <div style="flex:1;min-width:0;">
@@ -1688,6 +1696,7 @@ function _fetchGallery() {
               ${p.score != null ? p.score.toFixed(1) : '-'}
             </div>
           </div>
+          ${thumb}
           ${p.description ? `<div style="color:var(--text);font-size:12px;line-height:1.4;">${escapeHtml(p.description)}</div>` : ''}
           ${p.tags ? `<div style="color:var(--muted);font-size:11px;">🏷️ ${escapeHtml(p.tags)}</div>` : ''}
           ${p.highlights ? `<div style="color:var(--accent);font-size:11px;">✨ ${escapeHtml(p.highlights)}</div>` : ''}
