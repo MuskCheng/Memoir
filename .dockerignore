@@ -21,10 +21,16 @@ Dockerfile
 
 # 数据和运行时
 data/
+photos/
 *.db
 *.sqlite
 *.sqlite3
 *.log
+
+# 运行时生成的产物（push.py / 手动导出）
+zectrix_today.jpg
+zectrix_shown.txt
+*.jsonl
 
 # 文档和配置
 docs/
