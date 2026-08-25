@@ -114,9 +114,9 @@ def save_tasks(tasks):
 
 # ─── 任务执行 ──────────────────────────────────────────────────
 
-def run_action(action_id, device=""):
+def run_action(action_id, device="", task_id=None):
     """执行指定操作，写入日志"""
-    _exec_action(action_id, device)
+    _exec_action(action_id, device, task_id)
 
 def _update_task_last_run(task_id):
     """更新任务的 last_run 字段"""
@@ -128,7 +128,7 @@ def _update_task_last_run(task_id):
             log.debug(f"  已更新任务 {task_id} 的 last_run")
             return
 
-def _exec_action(action_id, device=""):
+def _exec_action(action_id, device="", task_id=None):
     """执行操作，支持设备参数"""
     cmd = ACTION_MAP.get(action_id)
     
@@ -165,6 +165,11 @@ def _exec_action(action_id, device=""):
     if not _task_lock.acquire(blocking=False):
         log.warning(f"⏭️ [定时任务] 上一次定时任务尚未结束，跳过本次: {label}")
         return False
+
+    # 已实际触发执行，立即记录触发时间（无论后续成功失败）
+    # 此前只在成功时记录，长任务被超时/中断杀死后 UI 永远显示"从未执行"
+    if task_id:
+        _update_task_last_run(task_id)
 
     try:
         # 评分类长任务不设超时；快速操作保留 10 分钟保护
@@ -266,10 +271,8 @@ class TaskScheduler:
         task_id = task.get("id", "")
         
         def job_wrapper(action_id=action, dev=device, tid=task_id):
-            """包装执行函数，成功后更新 last_run"""
-            success = _exec_action(action_id, dev)
-            if success:
-                _update_task_last_run(tid)
+            """执行定时任务并记录触发时间"""
+            _exec_action(action_id, dev, tid)
         
         try:
             trigger = self._get_trigger(task)

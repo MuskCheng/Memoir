@@ -1114,15 +1114,15 @@ def api_setup_apply():
             existing_names = {t.get("name") for t in tasks}
             default_tasks = []
 
-            if "每日增量评分" not in existing_names:
+            if "增量评分" not in existing_names and "每日增量评分" not in existing_names:
                 default_tasks.append({
                     "id": f"task_{uuid.uuid4().hex[:8]}",
-                    "name": "每日增量评分",
+                    "name": "增量评分",
                     "action": "score_full",
-                    "schedule_type": "cron",
-                    "cron": "0 3 * * *",
+                    "schedule_type": "interval",
+                    "interval_seconds": 1800,
                     "enabled": True,
-                    "description": "每天凌晨3点：增量建索引 + AI评分",
+                    "description": "每30分钟：增量建索引 + AI评分（上一轮未结束自动跳过）",
                     "created_at": datetime.now().isoformat(),
                     "last_run": None,
                 })
@@ -1155,6 +1155,31 @@ def api_setup_apply():
         return jsonify({"success": False, "error": str(e)}), 500
 
 # ─── 启动 ──────────────────────────────────────────────────────
+
+def migrate_legacy_default_tasks():
+    """v1.3.2 迁移：旧版默认任务「每日增量评分」（每天3点）改为每30分钟一次。
+
+    仅匹配未改动过的原始默认签名（cron=0 3 * * *）；
+    用户已手动调整过频率或改名的任务保持原样。
+    """
+    from webui.scheduler import load_tasks, save_tasks
+    tasks = load_tasks()
+    changed = False
+    for t in tasks:
+        if (t.get("name") == "每日增量评分"
+                and t.get("action") == "score_full"
+                and t.get("schedule_type") == "cron"
+                and t.get("cron") == "0 3 * * *"):
+            t["name"] = "增量评分"
+            t["schedule_type"] = "interval"
+            t["interval_seconds"] = 1800
+            t.pop("cron", None)
+            t["description"] = "每30分钟：增量建索引 + AI评分（上一轮未结束自动跳过）"
+            changed = True
+    if changed:
+        save_tasks(tasks)
+    return changed
+
 
 if __name__ == "__main__":
     # 如果配置文件是目录，删除它
@@ -1209,6 +1234,13 @@ if __name__ == "__main__":
         print(f"   已创建 {len(default_tasks)} 个定时任务")
 
     # 启动调度器（BackgroundScheduler 需在 __main__ 中启动）
+    # 迁移旧版默认定时任务（每日3点 -> 每30分钟），需在调度器加载任务前执行
+    try:
+        if migrate_legacy_default_tasks():
+            print("  🔄 已迁移默认定时任务: 每日增量评分 -> 增量评分（每30分钟）")
+    except Exception as e:
+        print(f"  ⚠️ 定时任务迁移失败: {e}")
+
     # 定时任务与手动任务互斥：调度器触发前检查手动任务状态
     scheduler.set_busy_checker(lambda: process_mgr.running)
     scheduler.start()
