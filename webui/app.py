@@ -462,6 +462,44 @@ class ProcessManager:
 
 process_mgr = ProcessManager()
 
+# ─── 关于页：版本检查 ─────────────────────────────────────────
+APP_START_TIME = time.time()
+GITHUB_REPO = "MuskCheng/Memoir"
+_update_cache = {"ts": 0.0, "latest": None}
+
+def _version_tuple(v):
+    """'1.3.2' -> (1, 3, 2)，解析失败返回空元组"""
+    try:
+        parts = [x for x in re.split(r"[.\-]", str(v).strip()) if x.isdigit()]
+        return tuple(int(x) for x in parts[:3])
+    except Exception:
+        return ()
+
+def _check_latest_version():
+    """查询 GitHub 最新 Release 版本号，返回 (latest|None, 检查时间戳)。
+
+    结果缓存 10 分钟；网络不可用时返回 (None, ts)，不影响页面其余内容。
+    """
+    now = time.time()
+    if now - _update_cache["ts"] < 600 and _update_cache["ts"] > 0:
+        return _update_cache["latest"], _update_cache["ts"]
+    latest = None
+    try:
+        resp = requests.get(
+            f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest",
+            timeout=3,
+            headers={"Accept": "application/vnd.github+json"},
+        )
+        if resp.status_code == 200:
+            tag = str(resp.json().get("tag_name", "")).lstrip("vV")
+            if tag:
+                latest = tag
+    except Exception:
+        pass
+    _update_cache["ts"] = now
+    _update_cache["latest"] = latest
+    return latest, now
+
 # ─── 页面路由 ──────────────────────────────────────────────────
 
 @app.route("/")
@@ -504,6 +542,65 @@ def api_stats():
         },
         "index_count": index_count,
         "server_time": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    })
+
+@app.route("/api/about")
+def api_about():
+    """关于页信息：版本、更新状态、运行环境、数据概览"""
+    import platform
+    from config_module import get_version
+
+    version = get_version()
+    cfg = load_config()
+
+    # 检查 GitHub 最新版本（10 分钟缓存，离线时优雅降级）
+    latest, checked_at = _check_latest_version()
+    up_to_date = None
+    if latest:
+        up_to_date = _version_tuple(version) >= _version_tuple(latest)
+
+    uptime_sec = int(time.time() - APP_START_TIME)
+    if uptime_sec >= 86400:
+        uptime = f"{uptime_sec // 86400} 天 {uptime_sec % 86400 // 3600} 小时"
+    elif uptime_sec >= 3600:
+        uptime = f"{uptime_sec // 3600} 小时 {uptime_sec % 3600 // 60} 分钟"
+    else:
+        uptime = f"{max(uptime_sec // 60, 0)} 分钟"
+
+    in_docker = Path("/.dockerenv").exists()
+
+    return jsonify({
+        "name": "Memoir",
+        "title": "Memoir — ZecTrix Note4 岁月史书推送系统",
+        "description": "AI 驱动的照片筛选与推送系统：自动为 E-Ink 便利贴挑选一张"
+                       "「值得放在桌面」的回忆照片。支持 AI 识图评分、规则过滤、"
+                       "年份公平选片、定时任务与一键全流程。",
+        "license": "MIT",
+        "version": version,
+        "update": {
+            "latest": latest,
+            "up_to_date": up_to_date,
+            "checked_at": datetime.fromtimestamp(checked_at).strftime("%H:%M") if checked_at else None,
+        },
+        "environment": {
+            "mode": "Docker" if in_docker else "本地进程",
+            "python_version": platform.python_version(),
+            "os": f"{platform.system()} {platform.release()}",
+            "cpu_count": os.cpu_count() or "?",
+            "uptime": uptime,
+            "started_at": datetime.fromtimestamp(APP_START_TIME).strftime("%Y-%m-%d %H:%M:%S"),
+        },
+        "stats": get_db_stats(),
+        "index_count": get_index_count(),
+        "config_summary": {
+            "photo_dir": cfg.get("paths", {}).get("photo_dir", ""),
+            "ollama_model": cfg.get("ollama", {}).get("model", ""),
+            "devices": len(cfg.get("devices", []) or []),
+        },
+        "links": [
+            {"label": "GitHub 仓库", "url": "https://github.com/MuskCheng/Memoir"},
+            {"label": "问题反馈", "url": "https://github.com/MuskCheng/Memoir/issues"},
+        ],
     })
 
 @app.route("/api/config", methods=["GET"])
