@@ -19,6 +19,11 @@ import struct
 import numpy as np
 from PIL import Image
 
+# 统计类指标（亮度/色彩方差/模糊度）在此像素数下计算已足够，
+# 同时避免高像素照片（4800万+）在 float64 运算时内存爆炸（>1GB）被 OOM 击杀
+_ANALYSIS_MAX_PIXELS = 4_000_000
+_ANALYSIS_SIDE = 2560
+
 # ─── 配置加载 ────────────────────────────────────────────────────
 from config_module import load_config, DEFAULT_CONFIG
 
@@ -307,12 +312,22 @@ def analyze_image_quality(img_path: str) -> dict:
             reject_reasons.append("APNG动图")
             filter_category = "animated"
 
-    # 5. 读取图片
+    # 5. 读取图片（大图降采样，防止高像素照片内存溢出被 OOM 击杀）
     try:
         img = Image.open(img_path)
         img.verify()        # 验证文件完整性
         img = Image.open(img_path)  # verify 后需重新打开
+        width, height = img.size    # 原始尺寸（用于截图/缩略图/宽高比判断）
+        # JPEG 在解码阶段直接降采样，几乎不占额外内存
+        if img.format == "JPEG" and width * height > _ANALYSIS_MAX_PIXELS:
+            img.draft("RGB", (_ANALYSIS_SIDE, _ANALYSIS_SIDE))
         img_rgb = img.convert("RGB")
+        # 非 JPEG 大图：解码后缩到统计足够的小图再算指标
+        if img_rgb.width * img_rgb.height > _ANALYSIS_MAX_PIXELS:
+            scale = (_ANALYSIS_MAX_PIXELS / (img_rgb.width * img_rgb.height)) ** 0.5
+            img_rgb = img_rgb.resize(
+                (max(1, int(img_rgb.width * scale)), max(1, int(img_rgb.height * scale))),
+                Image.BILINEAR)
     except Exception as e:
         return {
             "rule_pass": False,
@@ -324,7 +339,6 @@ def analyze_image_quality(img_path: str) -> dict:
             "filter_category": filter_category,
         }
 
-    width, height = img.size
     aspect_ratio = width / height
 
     # 6. 尺寸检查（缩略图过滤）

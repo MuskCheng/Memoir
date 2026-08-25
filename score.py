@@ -233,8 +233,8 @@ class ScoreDB:
         )
     
     def get_pending(self, limit=None):
-        """获取待处理的记录"""
-        sql = "SELECT * FROM photo_scores WHERE vlm_done = 0 AND vlm_error IS NULL"
+        """获取待处理的记录（按入库顺序，保证断点续评顺序稳定）"""
+        sql = "SELECT * FROM photo_scores WHERE vlm_done = 0 AND vlm_error IS NULL ORDER BY rowid"
         if limit:
             sql += " LIMIT ?"
             return self.conn.execute(sql, (int(limit),)).fetchall()
@@ -285,30 +285,41 @@ class ScoreDB:
         self.conn.close()
 
 # ─── 图片预处理 ──────────────────────────────────────────────────
+# 非 JPEG 超大图硬上限：防止全量解码+缩放耗尽内存被 OOM 静默击杀
+_MAX_DECODE_PIXELS = 100_000_000
+
 def preprocess_image(img_path):
     """图片预处理（缩放 + 压缩，CPU 推理优化关键）"""
     max_side = CFG.get("image_processing", {}).get("max_side", 512)
     quality = CFG.get("image_processing", {}).get("jpeg_quality", 80)
-    
+
     try:
         img = Image.open(img_path)
-        
+        # JPEG 在解码阶段直接降采样，高像素照片不再全量解码
+        if img.format == "JPEG":
+            img.draft("RGB", (max_side * 2, max_side * 2))
+        # 非 JPEG 超大图：向上抛出，由主循环标记为失败并继续
+        if img.width * img.height > _MAX_DECODE_PIXELS:
+            raise ValueError(f"图片尺寸过大({img.width}x{img.height})，跳过 VLM 评分")
+
         # 转换色彩模式
         if img.mode not in ("RGB",):
             img = img.convert("RGB")
-        
+
         # 等比缩放
         w, h = img.size
         if max(w, h) > max_side:
             ratio = max_side / max(w, h)
             new_w, new_h = int(w * ratio), int(h * ratio)
             img = img.resize((new_w, new_h), Image.LANCZOS)
-        
+
         # 输出为 JPEG bytes
         buf = io.BytesIO()
         img.save(buf, format="JPEG", quality=quality, optimize=True)
         return buf.getvalue()
-    
+
+    except ValueError:
+        raise
     except Exception as e:
         log.warning(f"图片预处理失败 {img_path}: {e}，使用原图")
         with open(img_path, "rb") as f:
