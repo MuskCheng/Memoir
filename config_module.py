@@ -129,6 +129,11 @@ CREATE TABLE IF NOT EXISTS photo_scores (
     vlm_error TEXT,
     scored_at TEXT,
 
+    -- 无意义照片过滤（v1.3.5）：AI 语义判定结果
+    vlm_subject TEXT,
+    vlm_shot TEXT,
+    vlm_memory TEXT,
+
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -138,6 +143,45 @@ CREATE INDEX IF NOT EXISTS idx_vlm_score ON photo_scores(vlm_score);
 CREATE INDEX IF NOT EXISTS idx_year ON photo_scores(year);
 CREATE INDEX IF NOT EXISTS idx_shot_date ON photo_scores(shoot_date);
 """
+
+# ─── photo_scores 扩展列（无意义照片过滤，需兼容老库）────────────
+# 老库用 CREATE TABLE IF NOT EXISTS 不会补列，由
+# ensure_photo_scores_columns() 读取 PRAGMA 后幂等 ALTER
+EXTRA_SCORE_COLUMNS = (
+    ("vlm_subject", "TEXT"),   # AI 判定主体：人物/宠物/风景/建筑/物品/美食/文档/屏幕/其他
+    ("vlm_shot", "TEXT"),      # AI 判定景别：全景/中景/特写
+    ("vlm_memory", "TEXT"),    # AI 判定回忆价值：高/中/低
+)
+
+
+def ensure_photo_scores_columns(conn):
+    """为已存在的 photo_scores 表补齐新增列（幂等，老库升级用）"""
+    added = []
+    try:
+        rows = conn.execute("PRAGMA table_info(photo_scores)").fetchall()
+    except Exception:
+        return added
+
+    if not rows:
+        # 表还没有建出来，交给 DB_SCHEMA_DDL 处理
+        return added
+
+    existing = {r[1] for r in rows}
+    for name, col_type in EXTRA_SCORE_COLUMNS:
+        if name not in existing:
+            try:
+                conn.execute(
+                    f"ALTER TABLE photo_scores ADD COLUMN {name} {col_type}")
+                added.append(name)
+            except Exception as e:
+                print(f"新增列 {name} 失败: {e}", file=sys.stderr)
+
+    if added:
+        try:
+            conn.commit()
+        except Exception:
+            pass
+    return added
 
 # ─── 默认配置 ──────────────────────────────────────────────────
 DEFAULT_CONFIG = {
@@ -155,11 +199,14 @@ DEFAULT_CONFIG = {
     "ollama": {
         "base_url": "http://localhost:11434",
         "api_endpoint": "/api/generate",
-        "model": "qwen2.5vl:7b",
+        "model": "qwen3.5:4b",
         "timeout": 200,
         "temperature": 0.7,
-        "num_predict": 256,
+        "num_predict": 320,
         "num_ctx": 2048,
+        # 关闭"思考"输出：Qwen3.5 等模型默认先输出推理再给答案，会污染 JSON。
+        # 老版本 Ollama 不认识该字段时会自动去掉重试（见 score.py）
+        "disable_think": True,
         "num_thread": 0,
         "repeat_penalty": 1.1,
     },
@@ -172,6 +219,8 @@ DEFAULT_CONFIG = {
         "watermark_font_size": 12,
         "watermark_position": "bottom_right",
         "watermark_text_format": "{year}年{month}月{day}日",
+        # 选片推送前按 EXIF Orientation 旋转到正确方向（竖拍照片必须）
+        "exif_auto_rotate": True,
     },
     "filter_rules": {
         "enabled": True,
@@ -187,7 +236,13 @@ DEFAULT_CONFIG = {
             "screenshot", "截图", "screen_capture", "screen-recording", "录屏",
             "thumb", "thumbnail", "缩略图", "cache", "壁纸", "wallpaper",
             "emoji", "表情", "sticker", "贴纸", "icon", "图标", "logo",
-            "qrcode", "二维码", "barcode", "条形码"
+            "qrcode", "二维码", "barcode", "条形码",
+            # 文档/资料类（拍下来存证，不是日常回忆）
+            "屏幕截图", "截屏", "翻拍", "扫描件", "扫描", "文档",
+            "小票", "发票", "收据", "票据", "合同", "证件",
+            "白板", "板书", "幻灯片", "投影", "课件",
+            "地图", "导航截图", "图表", "流程图", "代码截图",
+            "游戏截图", "名片", "身份证"
         ],
         "exclude_filename_regex": [
             "^Screenshot_", "^screen_", "^PANO_",
@@ -197,12 +252,24 @@ DEFAULT_CONFIG = {
             "^B612_", "^SNOW_", "^LINE_", "^WeChat_", "^wx_camera_",
             "^mmexport_", "^microMsg.", "^QQ_Image_", "^QQ图片", "^weibo_",
             "^微博", "^抖音", "^TikTok_", "^快手", "^Kuaishou_", "^小红书_",
-            "^XHS_"
+            "^XHS_",
+            # 各类 App 截图 / 录屏 / 文档类命名的常见前缀
+            "^屏幕截图", "^截图", "^微信截图", "^QQ截图", "^支付宝截图",
+            "^淘宝截图", "^京东截图", "^美团截图", "^钉钉截图", "^飞书截图",
+            "^Screen Shot", "^ScreenShot", "^screenrecord", "^录屏",
+            "^Scan_", "^扫描", "^文档", "^发票", "^小票", "^收据",
+            "^Slide", "^PPT_", "^课件", "^Project_",
+            "^高德地图", "^百度地图", "^路线", "^图表",
+            "^Game_", "^Steam_", "^Nintendo"
         ],
         "exclude_aspect_ratios": ["9:16", "16:9", "9:18", "18:9"],
         "exclude_resolutions": [
             "1080x1920", "1920x1080", "1440x2560", "2560x1440",
-            "1080x2340", "2340x1080", "1080x2400", "2400x1080"
+            "1080x2340", "2340x1080", "1080x2400", "2400x1080",
+            # 常见显示器/笔记本分辨率（屏幕截图的强特征）
+            "1280x720", "720x1280", "1366x768", "768x1366",
+            "2560x1080", "1080x2560", "2048x1152", "1152x2048",
+            "3840x2160", "2160x3840"
         ],
         "max_thumbnail_size": 300,
         "detect_animated_webp": True,
@@ -213,6 +280,20 @@ DEFAULT_CONFIG = {
             "Adobe Photoshop", "GIMP", "Inkscape", "Canva", "Figma",
             "Sketch", "Illustrator", "CorelDRAW", "Paint.NET"
         ]
+    },
+    "content_filter": {
+        "enabled": True,
+        # 选片时排除被判定为无意义的照片（关掉后只记录，不影响推送）
+        "apply_to_push": True,
+        # ── 规则层（零成本，filter.py 画面特征判定）──
+        "reject_document_like": True,     # 文档/书页/票据/板书/PPT/笔记（文字密度高、近黑白）
+        "reject_blocked_lens": True,      # 镜头被遮挡、大面积纯色/空墙/空桌
+        "reject_empty_scene": False,      # 空场景弱判（误杀风险略高，默认关闭）
+        # ── 语义层（AI 判定，主体/景别/回忆价值，见 score.py 提示词）──
+        "ai_enabled": True,
+        "exclude_subjects": ["文档", "屏幕"],         # 这些主体一律排除（截图/翻拍屏幕/书页票据）
+        "exclude_detail_subjects": ["物品", "美食"],  # 这些主体只保留全景/中景，排除局部特写
+        "exclude_low_memory": False,                 # AI 判定「回忆价值=低」也排除（较激进，默认关）
     },
     "scoring": {
         "min_score_threshold": 0,
@@ -380,6 +461,16 @@ def _apply_env_overrides(cfg):
         val = env["FILTER_ENABLED"].lower()
         cfg.setdefault("filter_rules", {})["enabled"] = val in ("true", "1", "yes")
 
+    # 图片处理（同上，布尔值）
+    if env.get("EXIF_AUTO_ROTATE") and _can_env_override(cfg, "image_processing", "exif_auto_rotate"):
+        val = env["EXIF_AUTO_ROTATE"].lower()
+        cfg.setdefault("image_processing", {})["exif_auto_rotate"] = val in ("true", "1", "yes")
+
+    # 无意义照片过滤（同上，布尔值；总开关）
+    if env.get("CONTENT_FILTER_ENABLED") and _can_env_override(cfg, "content_filter", "enabled"):
+        val = env["CONTENT_FILTER_ENABLED"].lower()
+        cfg.setdefault("content_filter", {})["enabled"] = val in ("true", "1", "yes")
+
 
 def _apply_migrations(cfg):
     """旧版本配置自动迁移（幂等，每次加载配置时执行）"""
@@ -387,7 +478,6 @@ def _apply_migrations(cfg):
     ollama_ep = cfg.get("ollama", {}).get("api_endpoint", "")
     if ollama_ep == "/v1/chat/completions" and not os.environ.get("OLLAMA_API_ENDPOINT"):
         cfg.setdefault("ollama", {})["api_endpoint"] = "/api/generate"
-
     # 极趣云 API 地址迁移：api.zectrix.com → cloud.zectrix.com
     _OLD_API = "api.zectrix.com"
     _NEW_API = "cloud.zectrix.com"
@@ -407,6 +497,29 @@ def _apply_migrations(cfg):
         cleaned = [r for r in regexes if r not in _BAD_REGEXES]
         if len(cleaned) != len(regexes):
             fr["exclude_filename_regex"] = cleaned
+
+    # 迁移：默认视觉模型升级（v1.3.5）
+    # 默认模型从 7B 的 qwen2.5vl:7b 换成 qwen3.5:4b（更小更快、同代更新的视觉理解）。
+    # 只改"仍留着旧默认值"的配置；用户自己指定过其他模型的一律不动。
+    # 需要固定用回旧模型时，用环境变量 OLLAMA_MODEL 指定（环境变量优先级更高，
+    # 且迁移后的值等于新默认值，不会被后续迁移再次覆盖）。
+    _old_model = cfg.get("ollama", {}).get("model", "")
+    _new_model = DEFAULT_CONFIG.get("ollama", {}).get("model", "qwen3.5:4b")
+    if _old_model == "qwen2.5vl:7b" and _new_model != _old_model:
+        cfg.setdefault("ollama", {})["model"] = _new_model
+        cfg.setdefault("ollama", {}).setdefault("disable_think", True)
+
+    # 迁移：补齐「无意义照片过滤」配置段（v1.3.5 新增）
+    # 这是全新的整段配置，老 config.json 里根本没有，直接合入默认值；
+    # 用户已改过的键保留（setdefault），后续新增开关也能自动拿到默认
+    _default_cf = DEFAULT_CONFIG.get("content_filter", {})
+    cf = cfg.get("content_filter")
+    if not isinstance(cf, dict) or not cf:
+        cfg["content_filter"] = copy.deepcopy(_default_cf)
+    else:
+        for key, value in _default_cf.items():
+            if key not in cf:
+                cf[key] = copy.deepcopy(value)
 
 
 def _auto_detect(cfg):

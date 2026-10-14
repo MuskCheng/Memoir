@@ -9,7 +9,7 @@
 - 优雅中断处理
 - 进度预估
 - 规则过滤层 (filter.py)
-- VLM 评分 (Ollama qwen2.5vl:7b)
+- VLM 评分 (Ollama qwen3.5:4b)
 """
 
 import os
@@ -36,9 +36,16 @@ if sys.platform == "win32":
 
 # ─── 配置加载 ────────────────────────────────────────────────────
 from config_module import load_config, SCRIPT_DIR, CONFIG_FILE, get_db_schema_ddl, DEFAULT_CONFIG, \
+    ensure_photo_scores_columns, \
     normalize_path as _normalize_path, convert_host_path as _convert_host_path, to_relative as _to_relative
 
 CFG = load_config()
+
+# ─── 默认视觉模型 ────────────────────────────────────────────────
+# 2026-10 起默认模型由 7B 旧模型换成 qwen3.5:4b：
+# 体积 4.7GB → 3.3~4.0GB，prompt token 1112 → 408，视觉理解能力同代更新。
+# 真相源在 config_module.DEFAULT_CONFIG["ollama"]["model"]
+DEFAULT_VISION_MODEL = DEFAULT_CONFIG.get("ollama", {}).get("model", "qwen3.5:4b")
 
 # ─── 日志系统 ────────────────────────────────────────────────────
 def setup_logging():
@@ -94,8 +101,12 @@ class ScoreDB:
         log.info(f"数据库已连接: {self.db_path}")
     
     def _init_tables(self):
-        """初始化数据库表结构"""
+        """初始化数据库表结构（含老库字段迁移）"""
         self.conn.executescript(get_db_schema_ddl())
+        # 老库没有 vlm_subject/vlm_shot/vlm_memory 列时自动补齐（幂等）
+        added = ensure_photo_scores_columns(self.conn)
+        if added:
+            log.info(f"数据库已升级，新增字段: {', '.join(added)}")
         self.conn.commit()
         log.info("数据库表已初始化")
     
@@ -145,13 +156,10 @@ class ScoreDB:
 
     def cleanup_orphans(self, photo_dir):
         """清理孤立记录：文件在磁盘上不存在的记录（含已评分）"""
-        # 获取磁盘上实际存在的文件名集合（用于文件名兜底匹配）
-        existing_names = set()
-        if photo_dir and os.path.isdir(photo_dir):
-            for root, dirs, files in os.walk(photo_dir):
-                dirs[:] = [d for d in dirs if d not in ("@eaDir", "#recycle", ".thumbnails", ".DS_Store", "@__thumb")]
-                for f in files:
-                    existing_names.add(f)
+        # 安全防护：照片目录不可达时（如 NAS 掉线/挂载未就绪）跳过清理，防止误删全部记录
+        if not photo_dir or not os.path.isdir(photo_dir):
+            log.warning(f"⚠️ 照片目录不可达，跳过孤立记录清理: {photo_dir}")
+            return 0
 
         cursor = self.conn.execute(
             "SELECT file_hash, file_path, file_name FROM photo_scores"
@@ -159,7 +167,6 @@ class ScoreDB:
         orphans = []
         for row in cursor:
             fpath = row["file_path"]
-            fname = row["file_name"] or os.path.basename(fpath)
             # 检查完整路径是否存在
             if os.path.exists(fpath):
                 continue
@@ -168,9 +175,6 @@ class ScoreDB:
                 full = os.path.normpath(os.path.join(photo_dir, fpath))
                 if os.path.exists(full):
                     continue
-            # 文件名兜底：如果磁盘上有同名文件，保留记录
-            if fname in existing_names:
-                continue
             orphans.append(row["file_hash"])
 
         if orphans:
@@ -202,11 +206,12 @@ class ScoreDB:
         )
     
     def update_vlm_result(self, file_hash, vlm_result):
-        """更新 VLM 评分结果"""
+        """更新 VLM 评分结果（含无意义照片过滤的语义字段）"""
         self.conn.execute(
             """UPDATE photo_scores SET
                 vlm_done = 1, vlm_score = ?, vlm_desc = ?, vlm_tags = ?,
                 vlm_scene = ?, vlm_highlights = ?, vlm_issues = ?,
+                vlm_subject = ?, vlm_shot = ?, vlm_memory = ?,
                 vlm_raw = ?, scored_at = ?
                WHERE file_hash = ?""",
             (
@@ -216,6 +221,9 @@ class ScoreDB:
                 vlm_result.get("scene", ""),
                 vlm_result.get("highlights", ""),
                 vlm_result.get("issues", ""),
+                vlm_result.get("subject", ""),
+                vlm_result.get("shot", ""),
+                vlm_result.get("memory", ""),
                 json.dumps(vlm_result, ensure_ascii=False),
                 datetime.now().isoformat(),
                 file_hash
@@ -345,9 +353,12 @@ def call_vlm(img_path, retries=None):
     # Ollama 配置
     ollama_cfg = CFG.get("ollama", {})
     ollama_url = ollama_cfg.get("base_url", default_ollama.get("base_url", "http://localhost:11434"))
-    api_endpoint = ollama_cfg.get("api_endpoint", default_ollama.get("api_endpoint", "/v1/chat/completions"))
-    model = ollama_cfg.get("model", default_ollama.get("model", "qwen2.5vl:7b"))
+    api_endpoint = ollama_cfg.get("api_endpoint", default_ollama.get("api_endpoint", "/api/generate"))
+    model = ollama_cfg.get("model", default_ollama.get("model", DEFAULT_VISION_MODEL))
     timeout = ollama_cfg.get("timeout", default_ollama.get("timeout", 200))
+    # 部分新模型（Qwen3.5 等）默认带"思考"模式，会在 JSON 前输出推理过程，
+    # 导致解析失败/变慢。true = 显式关闭思考（需 Ollama 与该模型支持）
+    disable_think = ollama_cfg.get("disable_think", True)
     
     # 构建 API 地址
     if api_endpoint.startswith("http://") or api_endpoint.startswith("https://"):
@@ -365,14 +376,17 @@ def call_vlm(img_path, retries=None):
   "tags": ["3-5个相关标签"],
   "scene": "人像/风景/美食/宠物/建筑/文档/夜景/其他（只选一个最合适的）",
   "highlights": "照片亮点（20字内）",
-  "issues": "不足或问题（若无则填"无"）"
+  "issues": "不足或问题（若无则填"无"）",
+  "subject": "画面主体类型，只能是：人物/宠物/风景/建筑/物品/美食/文档/屏幕/其他（只选一个最合适的）",
+  "shot": "景别，只能是：全景/中景/特写（画面是否包含完整主体；只有物体或人物的一小部分局部算特写）",
+  "memory": "这张照片作为日常回忆的价值，只能是：高/中/低（截图、文档、无意义的局部特写、空场景算低）"
 }"""
     
     img_b64 = encode_image(img_path)
     
     # 判断使用哪个 API 格式
-    # /api/generate (Ollama 原生): 兼容性好，支持多模态
-    # /v1/chat/completions (OpenAI 兼容): 某些模型(qwen2.5vl)返回空 content
+    # /api/generate (Ollama 原生): 兼容性好，支持多模态，可传 think 参数
+    # /v1/chat/completions (OpenAI 兼容): 个别模型返回空 content，且不支持 think
     use_ollama_gen = "/api/generate" in url
     
     for attempt in range(1, max_retries + 1):
@@ -386,12 +400,15 @@ def call_vlm(img_path, retries=None):
                     "stream": False,
                     "options": {
                         "temperature": ollama_cfg.get("temperature", default_ollama.get("temperature", 0.1)),
-                        "num_predict": ollama_cfg.get("num_predict", default_ollama.get("num_predict", 256)),
+                        "num_predict": ollama_cfg.get("num_predict", default_ollama.get("num_predict", 320)),
                         "num_ctx": ollama_cfg.get("num_ctx", default_ollama.get("num_ctx", 4096)),
                         "num_thread": ollama_cfg.get("num_thread", default_ollama.get("num_thread", 0)),
                         "repeat_penalty": ollama_cfg.get("repeat_penalty", default_ollama.get("repeat_penalty", 1.1)),
                     },
                 }
+                # 关闭"思考"输出（Qwen3.5 等默认会先思考再答题，JSON 会被推理文字污染）
+                if disable_think:
+                    payload["think"] = False
             else:
                 # ── OpenAI 兼容 /v1/chat/completions ─────────────────
                 payload = {
@@ -405,14 +422,23 @@ def call_vlm(img_path, retries=None):
                     "stream": False,
                     "options": {
                         "temperature": ollama_cfg.get("temperature", default_ollama.get("temperature", 0.1)),
-                        "num_predict": ollama_cfg.get("num_predict", default_ollama.get("num_predict", 256)),
+                        "num_predict": ollama_cfg.get("num_predict", default_ollama.get("num_predict", 320)),
                         "num_ctx": ollama_cfg.get("num_ctx", default_ollama.get("num_ctx", 4096)),
                         "num_thread": ollama_cfg.get("num_thread", default_ollama.get("num_thread", 0)),
                         "repeat_penalty": ollama_cfg.get("repeat_penalty", default_ollama.get("repeat_penalty", 1.1)),
                     },
                 }
+                if disable_think:
+                    payload.setdefault("chat_template_kwargs", {})["enable_thinking"] = False
             
             resp = requests.post(url, json=payload, timeout=timeout, verify=True)
+
+            # 兼容性兜底：老版本 Ollama 不认识 think 字段时会返回 4xx，
+            # 自动去掉该参数重试一次，避免整库评分失败
+            if resp.status_code >= 400 and disable_think and "think" in resp.text:
+                payload.pop("think", None)
+                resp = requests.post(url, json=payload, timeout=timeout, verify=True)
+
             resp.raise_for_status()
             d = resp.json()
             
@@ -641,6 +667,10 @@ def signal_handler(sig, frame):
 
 signal.signal(signal.SIGINT, signal_handler)
 signal.signal(signal.SIGTERM, signal_handler)
+# Windows：WebUI「停止任务」通过新进程组发送 CTRL_BREAK（映射为 SIGBREAK），
+# 实现与 Ctrl+C 相同的优雅中断（保存断点、处理完当前照片后退出）
+if hasattr(signal, "SIGBREAK"):
+    signal.signal(signal.SIGBREAK, signal_handler)
 
 def process_pending(db: ScoreDB, limit=None):
     """处理待评分的照片"""
@@ -703,7 +733,15 @@ def process_pending(db: ScoreDB, limit=None):
             db.update_vlm_result(fhash, vlm_result)
             score = vlm_result.get("score", "?")
             desc = vlm_result.get("description", "")[:25]
-            log.info(f"  ✅ {score}/10 | {desc} | {elapsed:.1f}s")
+            semantic = []
+            if vlm_result.get("subject"):
+                semantic.append(f"主体:{vlm_result['subject']}")
+            if vlm_result.get("shot"):
+                semantic.append(f"景别:{vlm_result['shot']}")
+            if vlm_result.get("memory"):
+                semantic.append(f"回忆:{vlm_result['memory']}")
+            sem_str = f" | {' '.join(semantic)}" if semantic else ""
+            log.info(f"  ✅ {score}/10 | {desc}{sem_str} | {elapsed:.1f}s")
             success += 1
             
         except Exception as e:
@@ -811,6 +849,9 @@ def export_done_photos(db: ScoreDB, output_path=None):
                 "q": row["vlm_score"],
                 "h": row["vlm_highlights"],
                 "i": row["vlm_issues"],
+                "subj": row["vlm_subject"] if "vlm_subject" in row.keys() else "",
+                "shot": row["vlm_shot"] if "vlm_shot" in row.keys() else "",
+                "mem": row["vlm_memory"] if "vlm_memory" in row.keys() else "",
             }
             f.write(json.dumps(record, ensure_ascii=False) + "\n")
             count += 1
@@ -865,6 +906,9 @@ def import_results(jsonl_path, db: ScoreDB):
                 "scene": record.get("s", ""),
                 "highlights": record.get("h", ""),
                 "issues": record.get("i", ""),
+                "subject": record.get("subj", ""),
+                "shot": record.get("shot", ""),
+                "memory": record.get("mem", ""),
             }
             
             # 插入记录
@@ -908,6 +952,14 @@ def main():
     
     # 重试命令
     sub.add_parser("retry", help="重试失败的照片")
+
+    # 重新评分命令（新增语义字段后，让老照片重新走一遍 VLM）
+    p_rescore = sub.add_parser("rescore", help="重新评分（补齐/刷新主体·景别·回忆价值等语义字段）")
+    p_rescore.add_argument("--all", action="store_true",
+                           help="全库重新评分；默认只处理缺少语义字段的老照片")
+    p_rescore.add_argument("--limit", type=int, help="限制本次处理数量")
+    p_rescore.add_argument("--dry-run", action="store_true",
+                           help="只统计会重评多少张，不实际执行")
     
     # 统计命令
     sub.add_parser("stats", help="查看统计")
@@ -958,6 +1010,14 @@ def main():
                 log.info(f"索引已写入: {output_file}（共 {len(records)} 条）")
             else:
                 print("\n".join(records))
+            # 同步清理评分库：已被删除照片的记录（含已评分）一并移除，
+            # 保证「已评分照片」库与磁盘内容一致
+            try:
+                removed = db.cleanup_orphans(str(photo_dir))
+                if removed > 0:
+                    log.info(f"已同步移除 {removed} 条已删除照片的评分记录")
+            except Exception as e:
+                log.warning(f"同步清理评分库失败: {e}")
             return
         elif args.command == "scan":
             index_file = args.index or CFG.get("paths", {}).get("index_file")
@@ -1010,6 +1070,32 @@ def main():
             db.commit()
             log.info("已重置失败记录")
             process_pending(db)
+        elif args.command == "rescore":
+            # 重新评分：默认只补评缺少语义字段（subject/shot/memory）的老照片，
+            # --all 则全库重来（VLM 输出和规则过滤都会刷新）
+            if args.all:
+                log.info("模式: 全库重新评分（已评分的照片会全部重新走一遍规则过滤 + VLM）")
+                db.conn.execute("UPDATE photo_scores SET vlm_done = 0, vlm_error = NULL")
+            else:
+                log.info("模式: 只补评缺少语义字段的照片（保留原评分，仅刷新语义判定）")
+                db.conn.execute(
+                    """UPDATE photo_scores SET vlm_done = 0, vlm_error = NULL
+                       WHERE vlm_done = 1
+                         AND (vlm_subject IS NULL OR vlm_subject = ''
+                              OR vlm_shot IS NULL OR vlm_shot = ''
+                              OR vlm_memory IS NULL OR vlm_memory = '')""")
+            db.commit()
+            pending_count = len(db.get_pending())
+            log.info(f"待重新评分: {pending_count} 张")
+            if args.dry_run:
+                log.info("--dry-run：仅统计，不执行")
+                show_stats(db)
+            else:
+                if pending_count == 0:
+                    log.info("没有需要重新评分的照片")
+                else:
+                    process_pending(db, limit=args.limit)
+                    show_stats(db)
         elif args.command == "cleanup":
             photo_dir = CFG.get("paths", {}).get("photo_dir", "/photos")
             removed = db.cleanup_orphans(photo_dir)

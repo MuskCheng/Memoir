@@ -313,6 +313,7 @@ def check_python_deps():
         "apscheduler",
         "numpy",
         "croniter",
+        "psutil",              # 任务暂停（挂起进程树）依赖
     ]
     missing = []   # 存 pip 包名（用于安装）
     for entry in packages:
@@ -364,7 +365,7 @@ def install_deps(deps):
 def check_ollama(cfg):
     """检查 Ollama 连通性和模型状态"""
     base_url = cfg.get("ollama", {}).get("base_url", "http://localhost:11434")
-    model = cfg.get("ollama", {}).get("model", "qwen2.5vl:7b")
+    model = cfg.get("ollama", {}).get("model", "qwen3.5:4b")
 
     status = {
         "running": False,
@@ -424,7 +425,7 @@ def try_pull_model(cfg):
         log.warning("  ⚠️ 未找到 ollama 命令，无法拉取模型")
         return False
 
-    model = cfg.get("ollama", {}).get("model", "qwen2.5vl:7b")
+    model = cfg.get("ollama", {}).get("model", "qwen3.5:4b")
     log.info(f"  📦 拉取模型: {model} ...")
     try:
         result = subprocess.run(
@@ -446,7 +447,7 @@ def warmup_model(cfg):
     """预热模型"""
     import requests
     base_url = cfg.get("ollama", {}).get("base_url", "http://localhost:11434")
-    model = cfg.get("ollama", {}).get("model", "qwen2.5vl:7b")
+    model = cfg.get("ollama", {}).get("model", "qwen3.5:4b")
     log.info(f"  🔥 预热模型: {model} ...")
     try:
         resp = requests.post(

@@ -1,6 +1,10 @@
 services:
   # ─── AI 推理引擎 ──────────────────────────────────────────────
   # 针对 i7-9700 (8核)、16GB 内存的 NAS 优化配置
+  # ⚠️ 默认模型 qwen3.5:4b 需要较新的 Ollama（建议 ≥0.12.x）。
+  #    镜像用 :latest，新部署会自动拿到新版；已部署的机器升级前先执行
+  #    `docker compose pull && docker compose up -d ollama`，否则可能拉不起模型。
+  #    想换更轻量的模型，改 .env 的 OLLAMA_MODEL 或 config.json 的 ollama.model
   ollama:
     image: docker.1ms.run/ollama/ollama:latest
     container_name: memoir-ollama
@@ -44,6 +48,7 @@ services:
       - ${DATA_DIR:-./data}:/data
     environment:
       - OLLAMA_BASE_URL=http://ollama:11434
+      - OLLAMA_MODEL=${OLLAMA_MODEL:-qwen3.5:4b}
       - PHOTO_DIR=/photos
       - DATA_DIR=/data
       - API_KEY=${API_KEY:-}

@@ -1,6 +1,6 @@
 """
 filter_rules.py — 规则过滤层
-用传统图像处理（Pillow）毫秒级判断照片基础质量，
+用传统图像处理（Pillow + numpy）毫秒级判断照片基础质量，
 不合格的照片直接标记 rule_pass=0，不送入 VLM 推理，节省成本。
 
 主要过滤：
@@ -10,6 +10,12 @@ filter_rules.py — 规则过滤层
 4. 动图（WEBP/APNG）
 5. 过小尺寸图片（缩略图）
 6. 低质量图片（模糊、过暗/过曝、色彩单一）
+7. 无意义内容（文档/板书/PPT/票据、镜头遮挡/纯色、空场景）
+   —— 由 content_filter 配置段控制，详见 get_content_filter_config()
+
+另外提供语义层判定 is_low_value_photo()：
+按 score.py 的 VLM 输出（主体/景别/回忆价值）判断照片
+是否属于「没有日常回忆价值」的内容（物品局部特写、屏幕类画面等）。
 """
 
 import os
@@ -32,6 +38,8 @@ def _get_filter_config():
     cfg = load_config(auto_create=False)
     fr = cfg.get("filter_rules", {})
     default_fr = DEFAULT_CONFIG.get("filter_rules", {})
+    cf = cfg.get("content_filter", {})
+    default_cf = DEFAULT_CONFIG.get("content_filter", {})
     
     return {
         "enabled": fr.get("enabled", default_fr.get("enabled", True)),
@@ -52,6 +60,11 @@ def _get_filter_config():
         "detect_animated_png": fr.get("detect_animated_png", default_fr.get("detect_animated_png", True)),
         "exclude_no_exif": fr.get("exclude_no_exif", default_fr.get("exclude_no_exif", False)),
         "exclude_software_tags": fr.get("exclude_software_tags", default_fr.get("exclude_software_tags", [])),
+        # ── 无意义照片过滤（content_filter 段）──
+        "content_enabled": cf.get("enabled", default_cf.get("enabled", True)),
+        "reject_document_like": cf.get("reject_document_like", default_cf.get("reject_document_like", True)),
+        "reject_blocked_lens": cf.get("reject_blocked_lens", default_cf.get("reject_blocked_lens", True)),
+        "reject_empty_scene": cf.get("reject_empty_scene", default_cf.get("reject_empty_scene", False)),
     }
 
 
@@ -221,6 +234,136 @@ def get_color_variance(img_rgb: Image.Image) -> float:
     return float(np.mean(variances))
 
 
+# ─── 无意义内容特征（content_filter 规则层）────────────────────────
+
+def get_text_density(img_rgb: Image.Image) -> float:
+    """平均梯度幅值（相邻像素灰度差的均值），越高说明画面细节/边缘越密集。
+
+    书页、票据、板书、PPT、图表这类「文字类画面」边缘密度远高于普通照片；
+    配合「近黑白占比 + 低饱和度」可以把它和纹理丰富的风景照区分开。
+    """
+    arr = np.asarray(img_rgb.convert("L"), dtype=np.float32)
+    if arr.shape[0] < 2 or arr.shape[1] < 2:
+        return 0.0
+    gx = np.abs(np.diff(arr, axis=1)).mean()
+    gy = np.abs(np.diff(arr, axis=0)).mean()
+    return float((gx + gy) / 2.0)
+
+
+def get_binary_ratio(img_rgb: Image.Image) -> float:
+    """接近纯黑/纯白的像素占比（0~1）。
+
+    白纸黑字的书页、板书、打印文档、截图通常 > 0.6；
+    普通照片（即使有过曝天空/欠暗部）也明显低于这个水平。
+    """
+    gray = np.asarray(img_rgb.convert("L"), dtype=np.float32) / 255.0
+    near_white = float(np.mean(gray > 0.90))
+    near_black = float(np.mean(gray < 0.12))
+    return float(near_white + near_black)
+
+
+def get_saturation(img_rgb: Image.Image) -> float:
+    """平均饱和度（0~1）。文档/板书/黑白打印/证件类接近 0。
+
+    只统计亮度足够的像素：纯黑/接近纯黑的像素算饱和度没有意义
+    （暗部噪点会把饱和度虚抬上去，导致黑板、夜景被误判成彩色）。
+    """
+    arr = np.asarray(img_rgb, dtype=np.float32) / 255.0
+    mx = arr.max(axis=2)
+    mn = arr.min(axis=2)
+    sat = (mx - mn) / np.maximum(mx, 1e-6)   # 纯黑像素饱和度无意义，分母保护
+    mask = mx > 0.15                          # 只保留够亮的像素
+    if not mask.any():
+        return 0.0
+    return float(sat[mask].mean())
+
+
+def get_flat_area_ratio(img_rgb: Image.Image, levels: int = 16) -> float:
+    """画面最大单色块占比（0~1）。
+
+    量化到 16×16×16 色阶后统计众数占比：镜头被遮挡（手指/裤兜/相机包内误触）、
+    空墙、空桌、纯色图、糊掉的背景都会得到很高的值。
+    """
+    arr = np.asarray(img_rgb, dtype=np.uint8)
+    q = (arr // (256 // levels)).astype(np.int32)
+    idx = (q[:, :, 0] * levels + q[:, :, 1]) * levels + q[:, :, 2]
+    counts = np.bincount(idx.ravel(), minlength=levels ** 3)
+    return float(counts.max() / idx.size)
+
+
+def _as_list(value) -> list:
+    """配置值统一转成字符串列表（兼容 None / 单个字符串）"""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, (list, tuple, set)):
+        return [str(v).strip() for v in value if str(v).strip()]
+    return [str(value).strip()]
+
+
+def get_content_filter_config() -> dict:
+    """读取 content_filter 配置段（语义层判定 + 选片接入开关）"""
+    cfg = load_config(auto_create=False)
+    cf = cfg.get("content_filter", {})
+    default_cf = DEFAULT_CONFIG.get("content_filter", {})
+
+    return {
+        "enabled": cf.get("enabled", default_cf.get("enabled", True)),
+        "apply_to_push": cf.get("apply_to_push", default_cf.get("apply_to_push", True)),
+        "ai_enabled": cf.get("ai_enabled", default_cf.get("ai_enabled", True)),
+        "exclude_subjects": _as_list(cf.get("exclude_subjects",
+                                            default_cf.get("exclude_subjects", []))),
+        "exclude_detail_subjects": _as_list(cf.get("exclude_detail_subjects",
+                                                   default_cf.get("exclude_detail_subjects", []))),
+        "exclude_low_memory": cf.get("exclude_low_memory",
+                                     default_cf.get("exclude_low_memory", False)),
+    }
+
+
+def _is_detail_shot(shot: str) -> bool:
+    """景别是否为「局部特写」（兼容模型给出的微距/局部等近义说法）"""
+    return any(k in shot for k in ("特写", "局部", "微距", "近景"))
+
+
+def is_low_value_photo(subject: str = "", shot: str = "", memory: str = "", cfg: dict = None):
+    """判断一张照片是否属于「没有日常回忆价值」的内容（语义层）。
+
+    判定依据全部来自 score.py 的 VLM 输出：
+      subject 主体类别：人物/宠物/风景/建筑/物品/美食/文档/屏幕/其他
+      shot    景别：全景/中景/特写
+      memory  回忆价值：高/中/低
+
+    Returns:
+        (is_low_value, reason)
+    """
+    if cfg is None:
+        cfg = get_content_filter_config()
+
+    if not cfg.get("enabled", True) or not cfg.get("ai_enabled", True):
+        return False, ""
+
+    subject = (subject or "").strip()
+    shot = (shot or "").strip()
+    memory = (memory or "").strip()
+
+    # 没有任何语义信息（老数据/未评分）→ 一律放行，避免误杀历史照片
+    if not any([subject, shot, memory]):
+        return False, ""
+
+    if subject and subject in cfg.get("exclude_subjects", []):
+        return True, f"AI判定为「{subject}」类画面，不属于日常回忆"
+
+    if (subject and subject in cfg.get("exclude_detail_subjects", [])
+            and _is_detail_shot(shot)):
+        return True, f"AI判定为「{subject}」的局部特写，缺少完整主体"
+
+    if cfg.get("exclude_low_memory") and memory.startswith("低"):
+        return True, f"AI判定回忆价值低（{memory}）"
+
+    return False, ""
+
+
 def analyze_image_quality(img_path: str) -> dict:
     """
     主入口：对单张照片执行规则检测。
@@ -236,8 +379,12 @@ def analyze_image_quality(img_path: str) -> dict:
         "blur_score": float,            # Laplacian 方差（越高越清晰）
         "brightness": float,            # 平均亮度 0.0~1.0
         "color_variance": float,        # 色彩方差
+        "text_density": float,          # 平均梯度幅值（文字/纹理密集度）
+        "binary_ratio": float,          # 近黑白像素占比（文档/板书特征）
+        "saturation": float,            # 平均饱和度（文档类接近 0）
+        "flat_area_ratio": float,       # 最大单色块占比（遮挡/空场景）
         "reject_reasons": list[str],    # 所有不通过原因列表
-        "filter_category": str,         # 过滤类别：photo/screenshot/thumbnail/animated/other
+        "filter_category": str,         # 过滤类别：photo/screenshot/thumbnail/animated/document/blocked/...
     }
     """
     # 从 config_module 读取最新配置
@@ -255,6 +402,10 @@ def analyze_image_quality(img_path: str) -> dict:
             "blur_score": None,
             "brightness": None,
             "color_variance": None,
+            "text_density": None,
+            "binary_ratio": None,
+            "saturation": None,
+            "flat_area_ratio": None,
             "reject_reasons": [],
             "filter_category": "unknown",
         }
@@ -282,7 +433,9 @@ def analyze_image_quality(img_path: str) -> dict:
             "reject_reasons": ["文件不存在或无法访问"],
             **{k: None for k in ["file_size", "width", "height",
                                   "aspect_ratio", "blur_score",
-                                  "brightness", "color_variance"]},
+                                  "brightness", "color_variance",
+                                  "text_density", "binary_ratio",
+                                  "saturation", "flat_area_ratio"]},
             "filter_category": "not_found",
         }
     filename = os.path.basename(img_path)
@@ -335,7 +488,9 @@ def analyze_image_quality(img_path: str) -> dict:
             "reject_reasons": [f"图片读取失败: {e}"] + reject_reasons,
             "file_size": file_size,
             **{k: None for k in ["width", "height", "aspect_ratio",
-                                  "blur_score", "brightness", "color_variance"]},
+                                  "blur_score", "brightness", "color_variance",
+                                  "text_density", "binary_ratio",
+                                  "saturation", "flat_area_ratio"]},
             "filter_category": filter_category,
         }
 
@@ -389,6 +544,36 @@ def analyze_image_quality(img_path: str) -> dict:
     if blur_score < MIN_BLUR_SCORE:
         reject_reasons.append(f"画面模糊({blur_score:.1f} < {MIN_BLUR_SCORE})")
 
+    # 12. 无意义内容特征（content_filter 规则层）
+    text_density = get_text_density(img_rgb)
+    binary_ratio = get_binary_ratio(img_rgb)
+    saturation = get_saturation(img_rgb)
+    flat_area_ratio = get_flat_area_ratio(img_rgb)
+
+    # 12a. 文档/资料类画面：书页、票据、板书、PPT、打印件、证件
+    #      三个条件同时满足才判（高黑白占比 + 低饱和 + 有文字密度），
+    #      避免误伤黑白老照片、雪景、高反差风景
+    if t["content_enabled"] and t["reject_document_like"]:
+        if (binary_ratio >= 0.70 and saturation <= 0.10 and text_density >= 3.0):
+            reject_reasons.append(
+                f"疑似文档/资料类画面(黑白占比{binary_ratio:.2f}, "
+                f"饱和度{saturation:.2f}, 文字密度{text_density:.1f})")
+            filter_category = "document"
+
+    # 12b. 镜头被遮挡 / 大面积纯色：手指、裤兜、相机包内误触、空墙
+    #      额外要求文字密度极低，避免把"纯色背景+清晰主体"的照片误判
+    if t["content_enabled"] and t["reject_blocked_lens"]:
+        if flat_area_ratio >= 0.72 and text_density < 3.0:
+            reject_reasons.append(f"画面几乎纯色/疑似遮挡(单色占比{flat_area_ratio:.2f})")
+            filter_category = "blocked"
+
+    # 12c. 空场景弱判（风险略高，默认关闭）
+    #      画面单调 + 几乎无边缘/细节 + 不够清晰，才算空场景
+    if t["content_enabled"] and t["reject_empty_scene"]:
+        if flat_area_ratio >= 0.45 and text_density < 1.5 and blur_score < 60:
+            reject_reasons.append(f"疑似空场景/无主体(单色占比{flat_area_ratio:.2f})")
+            filter_category = "empty"
+
     rule_pass = len(reject_reasons) == 0
 
     return {
@@ -401,6 +586,10 @@ def analyze_image_quality(img_path: str) -> dict:
         "blur_score": blur_score,
         "brightness": brightness,
         "color_variance": color_variance,
+        "text_density": text_density,
+        "binary_ratio": binary_ratio,
+        "saturation": saturation,
+        "flat_area_ratio": flat_area_ratio,
         "reject_reasons": reject_reasons,
         "filter_category": filter_category,
     }
@@ -441,5 +630,12 @@ if __name__ == "__main__":
             print(f"  宽高比: {result['aspect_ratio']:.2f}")
         if result["blur_score"]:
             print(f"  模糊分: {result['blur_score']:.1f}")
+        if result["brightness"] is not None:
             print(f"  亮度: {result['brightness']:.3f}")
+        if result["color_variance"] is not None:
             print(f"  色彩方差: {result['color_variance']:.5f}")
+        if result.get("text_density") is not None:
+            print(f"  文字密度: {result['text_density']:.2f}  "
+                  f"黑白占比: {result['binary_ratio']:.2f}  "
+                  f"饱和度: {result['saturation']:.3f}  "
+                  f"单色块占比: {result['flat_area_ratio']:.2f}")

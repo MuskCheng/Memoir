@@ -23,6 +23,9 @@ from pathlib import Path
 from datetime import datetime, timedelta
 from PIL import Image, ImageDraw, ImageFont
 
+from orientation import exif_transpose
+from filter import get_content_filter_config, is_low_value_photo
+
 # ─── Windows UTF-8 强制输出 ───────────────────────────────────────
 if sys.platform == "win32":
     sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
@@ -110,6 +113,10 @@ WATERMARK_FONT_SIZE = CFG.get("image_processing", {}).get("watermark_font_size",
 WATERMARK_POSITION = CFG.get("image_processing", {}).get("watermark_position", "bottom_right")
 WATERMARK_TEXT_FORMAT = CFG.get("image_processing", {}).get("watermark_text_format", "{year}年{month}月{day}日")
 
+# ─── 方向修正开关 ────────────────────────────────────────────────
+# 关闭后仅记录方向，仍按原始像素裁切（不推荐，见 orientation.py 说明）
+EXIF_AUTO_ROTATE = CFG.get("image_processing", {}).get("exif_auto_rotate", True)
+
 # ─── 加载评分数据 ────────────────────────────────────────────────
 def load_score_db():
     """从 SQLite 加载评分数据到内存字典"""
@@ -120,9 +127,17 @@ def load_score_db():
     try:
         conn = sqlite3.connect(SCORE_DB)
         conn.row_factory = sqlite3.Row
-        rows = conn.execute(
-            "SELECT file_path, vlm_score, vlm_scene FROM photo_scores WHERE vlm_done = 1"
-        ).fetchall()
+        # 语义字段对老库可能不存在，缺列时退化为旧行为
+        try:
+            rows = conn.execute(
+                """SELECT file_path, vlm_score, vlm_scene, rule_pass,
+                          vlm_subject, vlm_shot, vlm_memory
+                   FROM photo_scores WHERE vlm_done = 1"""
+            ).fetchall()
+        except sqlite3.OperationalError:
+            rows = conn.execute(
+                "SELECT file_path, vlm_score, vlm_scene, rule_pass FROM photo_scores WHERE vlm_done = 1"
+            ).fetchall()
         conn.close()
         
         score_map = {}
@@ -131,7 +146,11 @@ def load_score_db():
             rel_path = _to_relative(row["file_path"], PHOTO_DIR)
             entry = {
                 "score": row["vlm_score"],
-                "scene": row["vlm_scene"]
+                "scene": row["vlm_scene"],
+                "rule_pass": row["rule_pass"],
+                "subject": row["vlm_subject"] if "vlm_subject" in row.keys() else "",
+                "shot": row["vlm_shot"] if "vlm_shot" in row.keys() else "",
+                "memory": row["vlm_memory"] if "vlm_memory" in row.keys() else "",
             }
             score_map[rel_path] = entry
             # 文件名索引（跨平台兜底：目录结构不同时用文件名匹配）
@@ -165,6 +184,38 @@ def get_weighted_score(score_entry, file_path, shown_set):
     # 这里只返回基础权重
     return score_weight * decay
 
+# ─── 无意义照片排除（见 filter.is_low_value_photo）────────────────
+CONTENT_FILTER_CFG = get_content_filter_config()
+
+def is_excluded(score_entry, rel_path):
+    """判断一张已评分照片是否应被排除在推送之外。
+
+    两层判定：
+      1. 规则层：rule_pass=0（截图/文档/遮挡/低质量等，见 filter.py）
+      2. 语义层：AI 判定的主体/景别/回忆价值无意义（见 config content_filter 段）
+
+    返回 (是否排除, 原因)。语义信息缺失时（老数据）语义层一律放行。
+    """
+    if not CONTENT_FILTER_CFG.get("enabled", True):
+        return False, ""
+
+    # 语义层判定
+    low_value, reason = is_low_value_photo(
+        subject=score_entry.get("subject", ""),
+        shot=score_entry.get("shot", ""),
+        memory=score_entry.get("memory", ""),
+        cfg=CONTENT_FILTER_CFG,
+    )
+    if low_value:
+        return True, reason
+
+    # 规则层判定：没跑过规则过滤的数据（rule_pass 为空）不排除，避免误伤
+    rule_pass = score_entry.get("rule_pass")
+    if CONTENT_FILTER_CFG.get("apply_to_push", True) and rule_pass == 0:
+        return True, "规则过滤未通过（截图/文档/遮挡/低质量等）"
+
+    return False, ""
+
 # ─── 年份公平 + 分数加权选片 ───────────────────────────────────
 def pick_by_weighted_scores(candidates_by_year, shown_set, score_map):
     """年份公平 + 分数加重的轮盘赌选片，返回 (file_path, shoot_date) 或 None"""
@@ -176,6 +227,7 @@ def pick_by_weighted_scores(candidates_by_year, shown_set, score_map):
     total_photos = 0
     matched_by_path = 0
     matched_by_name = 0
+    excluded_count = 0
     path_map = score_map.get("by_path", score_map) if isinstance(score_map, dict) and "by_path" in score_map else score_map
     name_map = score_map.get("by_name", {}) if isinstance(score_map, dict) else {}
     for year, photos in candidates_by_year.items():
@@ -194,6 +246,14 @@ def pick_by_weighted_scores(candidates_by_year, shown_set, score_map):
                     continue
             else:
                 matched_by_path += 1
+
+            # 无意义照片过滤：截图/文档/物品局部特写等不进候选池
+            excluded, reason = is_excluded(score_entry, rel_path)
+            if excluded:
+                excluded_count += 1
+                log.debug(f"排除: {os.path.basename(rel_path)} — {reason}")
+                continue
+
             weight = get_weighted_score(score_entry, rel_path, shown_set)
 
             # 年份公平：给历史年份更高权重
@@ -208,6 +268,8 @@ def pick_by_weighted_scores(candidates_by_year, shown_set, score_map):
 
     matched_photos = matched_by_path + matched_by_name
     log.info(f"评分匹配: {matched_photos}/{total_photos} (路径:{matched_by_path} 文件名:{matched_by_name})")
+    if excluded_count:
+        log.info(f"🧹 无意义照片排除: {excluded_count} 张（截图/文档/局部特写等，可用 content_filter 配置调整）")
 
     # 路径匹配诊断：当完全无匹配时输出示例路径
     if matched_photos == 0 and total_photos > 0 and path_map:
@@ -223,7 +285,13 @@ def pick_by_weighted_scores(candidates_by_year, shown_set, score_map):
         log.error(f"数据库相对路径示例:\n" + "\n".join(sample_db))
 
     if not all_candidates:
+        log.error("候选池为空：可能 content_filter 把照片全部排除了，"
+                  "可在配置中调大容忍范围或关闭 content_filter")
         return None
+
+    if len(all_candidates) < 20:
+        log.warning(f"⚠️ 可推送候选仅剩 {len(all_candidates)} 张，过滤可能过于激进；"
+                    f"可在 config.json 的 content_filter 段放宽或关闭")
 
     # 轮盘赌选择
     total_weight = sum(w for _, _, w in all_candidates)
@@ -316,6 +384,49 @@ def save_shown_set(shown_file, shown_set):
         for path in shown_set:
             f.write(path + "\n")
 
+# ─── 推送历史记录（供 WebUI 展示今日推送）────────────────────────
+PUSH_HISTORY_KEEP_DAYS = 30
+
+def _push_history_file():
+    """推送历史文件路径（与调度任务文件同目录，支持 DATA_DIR 覆盖）"""
+    data_dir = Path(os.environ.get("DATA_DIR", SCRIPT_DIR / "data"))
+    return data_dir / "push_history.json"
+
+def record_push_history(rel_path, shoot_date="", device_name="", success=True):
+    """追加一条推送记录（原子写，仅保留最近 N 天）"""
+    try:
+        history_file = _push_history_file()
+        history_file.parent.mkdir(parents=True, exist_ok=True)
+
+        entries = []
+        if history_file.exists():
+            try:
+                with open(history_file, "r", encoding="utf-8") as f:
+                    entries = json.load(f)
+                if not isinstance(entries, list):
+                    entries = []
+            except Exception:
+                entries = []
+
+        entries.append({
+            "ts": datetime.now().isoformat(timespec="seconds"),
+            "device": device_name or "",
+            "rel_path": rel_path,
+            "shoot_date": shoot_date or "",
+            "success": bool(success),
+        })
+
+        cutoff = (datetime.now() - timedelta(days=PUSH_HISTORY_KEEP_DAYS)).isoformat()
+        entries = [e for e in entries if isinstance(e, dict) and e.get("ts", "") >= cutoff]
+
+        tmp = history_file.with_suffix(".json.tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(entries, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, history_file)
+        log.info(f"已记录推送历史: {rel_path}")
+    except Exception as e:
+        log.warning(f"记录推送历史失败（不影响推送流程）: {e}")
+
 # ─── 图片处理 ────────────────────────────────────────────────────
 def add_watermark(img, shoot_date):
     """添加水印（右下角黑色小铭牌，白字显示日期）"""
@@ -375,7 +486,7 @@ def add_watermark(img, shoot_date):
 MAX_IMAGE_SIZE = 50 * 1024 * 1024
 
 def process_image(img_path, output_path, shoot_date, cfg=None):
-    """处理图片：居中裁切适配屏幕比例 + 缩放 + 添加水印"""
+    """处理图片：方向修正 + 居中裁切适配屏幕比例 + 缩放 + 添加水印"""
     if cfg is None:
         cfg = CFG
     try:
@@ -384,6 +495,14 @@ def process_image(img_path, output_path, shoot_date, cfg=None):
             log.error(f"图片文件过大 ({file_size / 1024 / 1024:.1f}MB)，跳过: {img_path}")
             return False
         img = Image.open(img_path)
+
+        # 方向检查：竖拍/倒置的照片先按 EXIF Orientation 旋转到正确方向，
+        # 否则下面的居中裁切会按错误的长宽比裁掉主体
+        auto_rotate = cfg.get("image_processing", {}).get("exif_auto_rotate", EXIF_AUTO_ROTATE)
+        img, _, _ = exif_transpose(
+            img, enabled=auto_rotate, logger=log,
+            label=os.path.basename(img_path)
+        )
 
         # 转换色彩模式
         if img.mode not in ("RGB",):
@@ -534,10 +653,26 @@ def get_history_image():
         import random
         path_map = score_map.get("by_path", score_map) if isinstance(score_map, dict) and "by_path" in score_map else score_map
         name_map = score_map.get("by_name", {}) if isinstance(score_map, dict) else {}
-        scored_photos = [(p, sd) for photos in candidates_by_year.values() for p, sd in photos
-                        if _to_relative(p, PHOTO_DIR) in path_map or os.path.basename(p) in name_map]
+        scored_photos = []
+        excluded = 0
+        for photos in candidates_by_year.values():
+            for p, sd in photos:
+                entry = path_map.get(_to_relative(p, PHOTO_DIR)) or name_map.get(os.path.basename(p))
+                if not entry:
+                    continue
+                # 降级路径同样过滤无意义照片
+                is_excl, _ = is_excluded(entry, _to_relative(p, PHOTO_DIR))
+                if is_excl:
+                    excluded += 1
+                    continue
+                scored_photos.append((p, sd))
+        if excluded:
+            log.info(f"🧹 无意义照片排除: {excluded} 张")
         if scored_photos:
             selected_photo, shoot_date = random.choice(scored_photos)
+        else:
+            log.error("候选池为空：可能 content_filter 把照片全部排除了，"
+                      "可在配置中调大容忍范围或关闭 content_filter")
 
     if not selected_photo:
         log.error("选片失败")
@@ -554,7 +689,7 @@ def get_history_image():
     save_shown_set(SHOWN_FILE, shown_set)
 
     log.info("=" * 50)
-    return OUTPUT_FILE
+    return OUTPUT_FILE, _to_relative(selected_photo, PHOTO_DIR), shoot_date
 
 # ─── CLI 入口 ────────────────────────────────────────────────────
 def main():
@@ -580,11 +715,15 @@ def main():
     if args.command == "push":
         result = get_history_image()
         if result:
-            log.info(f"选片成功: {result}")
+            output_file, photo_rel, photo_date = result
+            log.info(f"选片成功: {output_file}")
             # 推送
             device_cfg = get_device_config(args.device) if args.device else get_device_config()
             if device_cfg and device_cfg.get("device_mac") and device_cfg.get("api_key"):
-                push_to_device(result, device_cfg)
+                if push_to_device(output_file, device_cfg):
+                    record_push_history(photo_rel, photo_date, device_cfg.get("name", ""))
+                else:
+                    log.error("推送失败，不记录推送历史")
             else:
                 log.warning("未配置推送参数，跳过推送")
         else:
@@ -593,7 +732,7 @@ def main():
     elif args.command == "select":
         result = get_history_image()
         if result:
-            log.info(f"选片成功: {result}")
+            log.info(f"选片成功: {result[0]}")
         else:
             log.error("选片失败")
     
