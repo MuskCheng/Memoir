@@ -87,7 +87,7 @@ pip install Pillow requests  # Windows 下同样用这条命令
 
 # Ollama
 curl -fsSL https://ollama.com/install.sh | sh
-ollama pull qwen2.5vl:7b
+ollama pull qwen3.5:4b
 ```
 
 ### 配置文件
@@ -108,6 +108,9 @@ ollama pull qwen2.5vl:7b
   }
 }
 ```
+
+> 🧭 **照片方向**：`image_processing.exif_auto_rotate`（默认 `true`）控制推送前是否按 EXIF Orientation 把照片旋转到正确方向。
+> 手机竖拍照片的像素是"横躺"的，不修正的话裁切和推送都会保持歪斜，一般保持默认开启即可。
 
 ---
 
@@ -436,7 +439,7 @@ python webui/app.py
 ## PC 端本地识别完整操作流程
 
 > 含 Web UI 实时监控。适合在本地电脑上处理大量照片。
-> 你已跑通本地 Ollama（`qwen2.5vl:7b`），这套流程直接用。
+> 你已跑通本地 Ollama（`qwen3.5:4b`），这套流程直接用。
 
 ### 流程图
 
@@ -479,7 +482,7 @@ wc -l /path/to/index.txt
   },
   "ollama": {
     "base_url": "http://localhost:11434",
-    "model": "qwen2.5vl:7b",
+    "model": "qwen3.5:4b",
     "num_thread": 0
   }
 }
@@ -657,6 +660,8 @@ python webui/app.py
 | 384px + 80 | 16核 | ~30s | ~25h | ~3.5天 |
 
 > ⚡ **GPU 加速**：如果有 NVIDIA GPU（≥6GB 显存），速度可提升 3-5 倍。
+>
+> 📌 上表数据基于早期的 7B 模型实测。自 v1.3.5 起默认模型换成 `qwen3.5:4b`（更小、prompt 更短），单张耗时会明显低于表中数值，可先 `--limit 100` 实测。
 
 ### 分批处理建议
 
@@ -776,6 +781,35 @@ python score.py stats
 # 重试
 python score.py retry
 ```
+
+### Q: 截图、书页、物品局部特写也被推送了怎么办？
+
+这些照片由「无意义照片过滤」拦截，两层判定：
+
+- 规则层（零成本）：截图的文件名/分辨率特征、文档板书类画面（高黑白占比 + 低饱和 + 有文字密度）、镜头遮挡/大面积纯色
+- 语义层（AI）：复用 VLM 多输出「主体/景别/回忆价值」，`文档`/`屏幕` 一律排除，`物品`/`美食` 只保留全景/中景
+
+```bash
+# 确认/回填语义字段（老照片没有这三个字段，默认放行不误杀）
+python score.py rescore            # 只补评缺字段的照片
+python score.py rescore --all      # 全库重新评分
+
+# 查看某张照片的判定
+python filter.py C:\photos\xxx.jpg
+```
+
+判定规则在 `config.json` 的 `content_filter` 段调整，例如想更激进：
+
+```json
+{
+  "content_filter": {
+    "exclude_low_memory": true,     // AI 判「回忆价值=低」也排除
+    "exclude_subjects": ["文档", "屏幕", "宠物"]  // 按需增减主体类型
+  }
+}
+```
+
+推送过多/过少时，日志会提示当前候选池数量与调整建议。
 
 ### Q: 评分后 NAS 上照片路径变了，导入后找不到文件？
 
