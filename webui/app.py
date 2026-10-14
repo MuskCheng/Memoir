@@ -33,7 +33,8 @@ from flask import Flask, render_template, request, jsonify
 
 from webui.scheduler import (
     load_tasks, save_tasks, TaskScheduler,
-    ACTION_MAP, ACTION_LABELS, ACTION_ICONS, compute_next_run, TASKS_FILE
+    ACTION_MAP, ACTION_LABELS, ACTION_ICONS, compute_next_run, TASKS_FILE,
+    ProcessManager, scheduled_process_mgr, ensure_psutil_async
 )  # fmt: skip
 from webui.health import run_health_check, warmup_model
 from config_module import load_config as _load_config_full, SCRIPT_DIR, CONFIG_FILE, save_config as _save_config
@@ -69,10 +70,37 @@ if not any(isinstance(h, logging.StreamHandler) and not isinstance(h, RotatingFi
 
 # 禁止 Werkzeug 输出 HTTP 访问日志（INFO 级别的请求日志）
 logging.getLogger("werkzeug").setLevel(logging.WARNING)
-# 添加过滤器，彻底拦截 werkzeug 的 INFO 级别日志
+
+# 添加过滤器，拦截 Werkzeug 的噪声日志
 class _WerkzeugFilter(logging.Filter):
+    """Werkzeug 日志过滤器。
+
+    拦截两类无排查价值的噪声，避免刷满 photopush.log：
+    1. INFO 级请求访问日志（原有行为，日志页有自己的接口日志）
+    2. "Bad request version / syntax" 400 错误 —— 非 HTTP 流量打到 5000 端口：
+       用 https:// 访问、反向代理后端误配成 https、端口扫描等。
+       报错里那串乱码就是 TLS ClientHello / 二进制探测数据，与本服务无关。
+
+    真正的 500、404、参数错误等仍然照常记录。
+    """
+    _NOISE = ("Bad request version", "Bad request syntax")
+    _dropped = 0
+
     def filter(self, record):
-        return record.levelno >= logging.WARNING
+        if record.levelno < logging.WARNING:
+            return False
+
+        msg = record.getMessage()
+        if any(k in msg for k in self._NOISE):
+            type(self)._dropped += 1
+            # 每 50 次留一条汇总，既知道"还在被探测"，又不至于刷屏
+            if type(self)._dropped % 50 == 0:
+                logging.getLogger(__name__).info(
+                    f"已忽略 {type(self)._dropped} 次非 HTTP 端口探测"
+                    f"（https/扫描打到 5000），属正常噪声")
+            return False
+        return True
+
 logging.getLogger("werkzeug").addFilter(_WerkzeugFilter())
 
 # ─── 定时任务调度器（模块级别初始化，确保 API 路由可访问） ────
@@ -190,7 +218,7 @@ def check_ollama():
     cfg = load_config()
     # Docker 环境优先使用环境变量，否则用配置文件
     base_url = os.environ.get("OLLAMA_BASE_URL") or cfg.get("ollama", {}).get("base_url", "http://localhost:11434")
-    model = cfg.get("ollama", {}).get("model", "qwen2.5vl:7b")
+    model = cfg.get("ollama", {}).get("model", "qwen3.5:4b")
     
     status = {"running": False, "model_loaded": False, "error": None, "warmup": False}
     
@@ -217,7 +245,7 @@ def warmup_ollama():
     cfg = load_config()
     # Docker 环境优先使用环境变量
     base_url = os.environ.get("OLLAMA_BASE_URL") or cfg.get("ollama", {}).get("base_url", "http://localhost:11434")
-    model = cfg.get("ollama", {}).get("model", "qwen2.5vl:7b")
+    model = cfg.get("ollama", {}).get("model", "qwen3.5:4b")
     
     print(f"  🚀 预热模型: {model} ...", end="", flush=True)
     try:
@@ -239,228 +267,190 @@ def warmup_ollama():
         print(f" ⚠️ ({e})")
         return False
 
-# ─── 后台进程管理器（实时进度） ────────────────────────────────
-class ProcessManager:
-    """管理长时间运行的后台进程"""
-    
-    def __init__(self):
-        self._lock = threading.Lock()
-        self.process = None
-        self.running = False
-        self.reset()
-    
-    def reset(self):
-        """重置状态（如有旧进程则终止）"""
-        if self.process and self.running:
-            try:
-                self.process.terminate()
-                self.process.wait(timeout=5)
-            except Exception:
-                try:
-                    self.process.kill()
-                except Exception:
-                    pass
-        self.process = None
-        self.running = False
-        self.action = ""
-        self.label = ""
-        self.start_time = 0
-        self.stdout_lines = []
-        self.stderr_lines = []
-        self.progress = {
-            # 解析日志得到的进度
-            "current": 0,
-            "total": 0,
-            "avg_time": 0,
-            "elapsed_min": 0,
-            "remaining_min": 0,
-            "success": 0,
-            "errors": 0,
-            "percent": 0,
-            "status_text": "空闲",
-            "last_photo": "",
-            "interrupted": False,
-        }
-    
-    def _parse_progress(self, line):
-        """从日志行解析进度"""
-        p = self.progress.copy()
-        
-        # 任何非空行都表示进程在运行，更新状态文本
-        line_stripped = line.strip()
-        if line_stripped:
-            if p["status_text"] == "启动中...":
-                p["status_text"] = line_stripped[:40]
-        
-        # 匹配: [1/5000] IMG_0001.jpg  (score.py)
-        m = re.search(r'\[(\d+)/(\d+)\]', line)
-        if m:
-            p["current"] = int(m.group(1))
-            p["total"] = int(m.group(2))
-            if p["total"] > 0:
-                p["percent"] = round(p["current"] / p["total"] * 100, 1)
-        
-        # 匹配: ⏳ 已处理 2000 张 (build_index.py)
-        m = re.search(r'⏳\s*已处理\s*(\d+)\s*张', line)
-        if m:
-            p["current"] = int(m.group(1))
-            p["status_text"] = f"索引中 ({p['current']} 张)"
-        
-        # 匹配: ⏹️ 中断退出 已处理 1500/5000 (score.py 中断)
-        m = re.search(r'⏹️\s*中断退出\s*已处理\s*(\d+)/(\d+)', line)
-        if m:
-            p["current"] = int(m.group(1))
-            p["total"] = int(m.group(2))
-            p["percent"] = round(p["current"] / p["total"] * 100, 1) if p["total"] > 0 else 0
-            p["interrupted"] = True
-            p["status_text"] = f"⏹️ 中断于 {p['current']}/{p['total']}"
-        
-        # 匹配: 📄 索引已写入: ...（共 N 条）  (build_index.py 完成)
-        m = re.search(r'共\s*(\d+)\s*条\)', line)
-        if m:
-            p["total"] = int(m.group(1))
-            p["current"] = p["total"]
-            p["percent"] = 100
-            p["status_text"] = f"✅ 索引完成 ({p['total']} 张)"
-        
-        # 匹配: ✅ 7.5/10 | 描述 | 55.2s  (score.py 评分)
-        m = re.search(r'✅\s+[\d.]+/10\s*\|\s*(.+?)\s*\|\s*([\d.]+)s', line)
-        if m:
-            p["success"] += 1
-            p["last_photo"] = m.group(1).strip()[:20]
-            elapsed = float(m.group(2))
-        
-        # 匹配: ❌ 错误 | 55.2s
-        if "❌" in line:
-            p["errors"] += 1
-        
-        # 匹配: 📊 平均 55.1s/张, 预计剩余 458分钟
-        m = re.search(r'平均\s+([\d.]+)s/张.*?剩余\s+([\d.]+)分钟', line)
-        if m:
-            p["avg_time"] = float(m.group(1))
-            p["remaining_min"] = float(m.group(2))
-        
-        # 计算已用时间
-        if self.start_time > 0:
-            p["elapsed_min"] = round((time.time() - self.start_time) / 60, 1)
-        
-        # 状态文本
-        if p["total"] > 0 and p["current"] > 0:
-            p["status_text"] = f"处理中 ({p['current']}/{p['total']})"
-        elif p["total"] > 0:
-            p["status_text"] = f"共 {p['total']} 张"
-        
-        return p
-    
-    def start(self, action, cmd):
-        """启动后台进程"""
-        self.reset()
-        self.action = action
-        self.label = ACTION_LABELS.get(action, action)
-        self.start_time = time.time()
-        
-        # 动态构建命令（如 build_index/export 需从配置读取路径）
-        if cmd is None and action == "build_index":
-            cfg = _load_config_full(auto_create=False)
-            photo_dir = cfg.get("paths", {}).get("photo_dir", "")
-            index_file = cfg.get("paths", {}).get("index_file", "")
-            cmd = [sys.executable, "score.py", "index", photo_dir, "-o", index_file]
-        elif cmd is None and action == "export":
-            export_file = str(SCRIPT_DIR / "data" / "export.jsonl")
-            cmd = [sys.executable, "score.py", "export", "-o", export_file]
-        
-        # build_index 的输出走 stderr（进度信息），合并到 stdout 实时显示
-        _merge_stderr = action == "build_index"
-        
-        def _run():
-            try:
-                self.running = True
-                self.progress["status_text"] = "启动中..."
-                
-                proc = subprocess.Popen(
-                    cmd,
-                    cwd=str(SCRIPT_DIR),
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT if _merge_stderr else subprocess.PIPE,
-                    text=True,
-                    encoding="utf-8",
-                    env={**os.environ, "PYTHONIOENCODING": "utf-8"},
-                    bufsize=1,
-                )
-                self.process = proc
-                
-                # 实时读取 stdout
-                for line in iter(proc.stdout.readline, ""):
-                    with self._lock:
-                        self.stdout_lines.append(line)
-                        self.progress = self._parse_progress(line)
-                    if len(self.stdout_lines) > 5000:
-                        self.stdout_lines = self.stdout_lines[-1000:]
-                        self.stderr_lines = self.stderr_lines[-200:]
-                
-                proc.wait()
-                with self._lock:
-                    # 读 stderr（仅当 stderr 未合并到 stdout 时）
-                    if proc.stderr:
-                        for line in iter(proc.stderr.readline, ""):
-                            self.stderr_lines.append(line)
-                    if self.progress.get("interrupted"):
-                        self.progress["status_text"] = f"⏹️ 中断于 {self.progress['current']}/{self.progress['total']}"
-                    elif proc.returncode == 0:
-                        self.progress["status_text"] = "✅ 已完成"
-                        self.progress["percent"] = 100
-                    else:
-                        self.progress["status_text"] = f"❌ 异常退出(code={proc.returncode})"
-                    self.running = False
-                    self.process = None
-            except Exception as e:
-                with self._lock:
-                    self.progress["status_text"] = f"❌ {e}"
-                    self.running = False
-                    self.process = None
-        
-        thread = threading.Thread(target=_run, daemon=True)
-        thread.start()
-        return {"success": True, "message": f"{self.label} 已启动"}
-    
-    def stop(self):
-        """停止进程"""
-        if self.process and self.running:
-            self.process.terminate()
-            self.progress["status_text"] = "⏹️ 已手动停止"
-            self.running = False
-            return True
-        return False
-    
-    def get_status(self):
-        """获取当前进度"""
-        with self._lock:
-            return {
-                "running": self.running,
-                "action": self.action,
-                "label": self.label,
-                "start_time": self.start_time,
-                **self.progress,
-            }
-    
-    def get_pending_count(self):
-        """查询数据库中待处理的照片数量（断点续评用）"""
-        try:
-            conn = sqlite3.connect(str(DB_PATH))
-            cur = conn.cursor()
-            cur.execute("SELECT COUNT(*) FROM photo_scores WHERE vlm_done = 0 AND vlm_error IS NULL")
-            count = cur.fetchone()[0]
-            conn.close()
-            return count
-        except Exception:
-            return 0
-    
-    def get_output(self, lines=50):
-        """获取最近的输出行"""
-        with self._lock:
-            return "".join(self.stdout_lines[-lines:])
+# ─── 模型自动拉取（启动时自检，无需人工干预）────────────────────
+# 推荐模型清单：配置页「推荐模型」区一键拉取用，体积为官方标注的近似值。
+RECOMMENDED_MODELS = [
+    {"name": "qwen3.5:4b", "size": "3.3–4.0GB", "desc": "质量与速度平衡，本项目默认", "default": True},
+    {"name": "qwen3.5:2b", "size": "2.7–3.1GB", "desc": "内存/CPU 吃紧时用，轻微质量损失"},
+    {"name": "minicpm-v4.6", "size": "1.6GB", "desc": "极限轻量，CPU 最快"},
+]
 
-process_mgr = ProcessManager()
+# 自定义模型名的格式约束（用户手填，须与 Ollama 仓库完全一致，含 :tag）
+_MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._\-/:@+]{0,199}$")
+
+# Docker 部署时 webui 容器内没有 ollama 命令行，只能走 Ollama 的 HTTP
+# API（/api/tags + /api/pull）。模型未安装时由后台线程自动拉取，失败按
+# 退避策略重试；拉取进度通过 /api/stats 暴露给仪表盘实时显示。
+_autopull_lock = threading.Lock()
+_autopull_state = {
+    "running": False,
+    "model": "",
+    "progress": 0,
+    "message": "",
+    "error": None,
+    "started_at": None,
+    "reason": "",
+}
+
+# 这些错误说明「模型名/仓库不对」，重试多少次都不会好，直接停下
+_AUTOPULL_FATAL = ("not found", "does not exist", "manifest unknown",
+                   "invalid model name", "could not find model")
+
+
+class _AutopullFatal(Exception):
+    """模型名无效等不可重试的错误"""
+
+
+def _autopull_log(msg):
+    """写入日志（会进 photopush.log，可直接在「日志」页查看）"""
+    logging.getLogger("memoir.autopull").info(msg)
+
+
+def _autopull_resolve(model=None):
+    """解析 Ollama 地址与模型名（复用 load_config 的环境变量/迁移逻辑）"""
+    cfg = load_config()
+    base_url = os.environ.get("OLLAMA_BASE_URL") or cfg.get("ollama", {}).get("base_url", "http://localhost:11434")
+    name = model or cfg.get("ollama", {}).get("model", "qwen3.5:4b")
+    return base_url.rstrip("/"), (name or "").strip()
+
+
+def _autopull_installed(base_url):
+    """返回 Ollama 已安装的模型名列表；None 表示 Ollama 暂不可达"""
+    try:
+        resp = requests.get(f"{base_url}/api/tags", timeout=10)
+        if resp.status_code != 200:
+            return None
+        return [m.get("name", "") for m in resp.json().get("models", [])]
+    except Exception:
+        return None
+
+
+def _autopull_pull(base_url, model):
+    """调用 /api/pull 拉取模型，流式读取进度写入 _autopull_state"""
+    _autopull_log(f"  📦 开始拉取模型: {model}（首次需几分钟，期间可正常使用其它功能）")
+    resp = requests.post(
+        f"{base_url}/api/pull",
+        json={"model": model, "stream": True},
+        stream=True, timeout=(15, 600),
+    )
+    if resp.status_code != 200:
+        body = (resp.text or "")[:300]
+        if resp.status_code == 404 or any(k in body.lower() for k in _AUTOPULL_FATAL):
+            raise _AutopullFatal(body or f"HTTP {resp.status_code}")
+        raise RuntimeError(f"HTTP {resp.status_code}: {body}")
+
+    last_pct, last_logged = 0, -1
+    for raw in resp.iter_lines(decode_unicode=True):
+        if not raw:
+            continue
+        try:
+            chunk = json.loads(raw)
+        except Exception:
+            continue
+        if chunk.get("error"):
+            msg = str(chunk["error"])
+            if any(k in msg.lower() for k in _AUTOPULL_FATAL):
+                raise _AutopullFatal(msg)
+            raise RuntimeError(msg)
+        status = str(chunk.get("status", ""))
+        total, done = chunk.get("total") or 0, chunk.get("completed") or 0
+        if status == "success":
+            pct = 100
+        elif total > 0:
+            pct = min(99, int(done * 100 / total))
+        else:
+            pct = last_pct
+        last_pct = pct
+        _autopull_state["progress"] = pct
+        _autopull_state["message"] = status or "拉取中"
+        # 每 20% 记一条日志，既看得到进度又不刷屏
+        if pct >= last_logged + 20:
+            last_logged = pct
+            _autopull_log(f"  ⬇️ {model} {pct}% · {status}")
+    _autopull_state["progress"] = 100
+
+
+def _autopull_worker(model=None, reason="启动", retry_interval=300, max_attempts=0):
+    """后台线程：确保模型已安装，未安装则自动拉取，失败定期重试。
+
+    max_attempts=0 表示无限重试（启动时不希望因为 Ollama 还没起来而放弃）。
+    """
+    base_url, name = _autopull_resolve(model)
+    with _autopull_lock:
+        if _autopull_state["running"]:
+            _autopull_log(f"  ⏩ 已有拉取任务在进行（{_autopull_state['model']}），跳过本次触发")
+            return False
+        _autopull_state.update({
+            "running": True, "model": name, "progress": 0,
+            "message": "检查模型安装状态", "error": None,
+            "started_at": datetime.now().isoformat(), "reason": reason,
+        })
+    _autopull_log(f"  🔄 模型自检: {name}（触发: {reason}）")
+
+    attempt, ok = 0, False
+    try:
+        while True:
+            attempt += 1
+            installed = _autopull_installed(base_url)
+
+            # 1) 已安装 -> 完成
+            if installed is not None and name in installed:
+                ok = True
+                _autopull_state.update({"progress": 100, "message": "模型已就绪", "error": None})
+                _autopull_log(f"  ✅ 模型已就绪: {name}")
+                break
+
+            # 2) Ollama 还没起来 -> 等一会再试（前几次快一点，之后每 5 分钟）
+            if installed is None:
+                wait = 60 if attempt < 4 else retry_interval
+                _autopull_state.update({"progress": 0, "message": "等待 Ollama 上线"})
+                _autopull_log(f"  ⏳ Ollama 暂不可达，{wait}s 后重试（第 {attempt} 次）")
+            else:
+                # 3) 在线但没装 -> 拉取
+                try:
+                    _autopull_pull(base_url, name)
+                    ok = True
+                    _autopull_state.update({"progress": 100, "message": "模型已就绪", "error": None})
+                    _autopull_log(f"  ✅ 模型拉取完成: {name}")
+                    # 顺手预热，避免首次推理等待
+                    try:
+                        warmup_ollama()
+                    except Exception:
+                        pass
+                    break
+                except _AutopullFatal as e:
+                    _autopull_state.update({"error": str(e), "message": "模型名无效，已停止自动拉取"})
+                    _autopull_log(f"  ❌ 自动拉取中止: {e}；请检查配置中的模型名是否正确")
+                    break
+                except Exception as e:
+                    _autopull_state.update({"error": str(e), "message": "拉取失败，稍后重试"})
+                    _autopull_log(f"  ⚠️ 第 {attempt} 次拉取失败: {e}，{retry_interval}s 后重试")
+                    wait = retry_interval
+
+            if max_attempts and attempt >= max_attempts:
+                break
+            time.sleep(wait)
+    finally:
+        _autopull_state["running"] = False
+    return ok
+
+
+def start_autopull(model=None, reason="启动"):
+    """启动后台拉取线程（幂等：已有任务在跑则直接返回 False）"""
+    with _autopull_lock:
+        if _autopull_state["running"]:
+            _autopull_log(f"  ⏩ 已有拉取任务在进行（{_autopull_state['model']}），"
+                          f"跳过本次触发（原因: {reason}）")
+            return False
+    threading.Thread(
+        target=_autopull_worker,
+        kwargs={"model": model, "reason": reason},
+        name="memoir-autopull", daemon=True,
+    ).start()
+    return True
+
+# ─── 进程管理器实例（手动任务；ProcessManager 类定义已迁移至 webui/scheduler.py） ───
+process_mgr = ProcessManager(db_path=DB_PATH)
 
 # ─── 关于页：版本检查 ─────────────────────────────────────────
 APP_START_TIME = time.time()
@@ -539,6 +529,15 @@ def api_stats():
             "model_loaded": o_status.get("model_loaded", False),
             "has_models": len(o_status.get("models", [])) > 0,
             "model_count": len(o_status.get("models", [])),
+            # /api/tags 返回的是「已安装」的模型，前端据此提示未拉取的模型
+            "models": o_status.get("models", []),
+        },
+        # 后台自动拉取进度（首次启动或手动拉取时前端实时显示）
+        "pull": {
+            "running": _autopull_state["running"],
+            "model": _autopull_state["model"],
+            "progress": _autopull_state["progress"],
+            "message": _autopull_state["message"],
         },
         "index_count": index_count,
         "server_time": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -654,10 +653,49 @@ def api_update_config():
 
 @app.route("/api/models")
 def api_list_models():
-    models = get_ollama_models()
+    installed = get_ollama_models()
     cfg = load_config()
     current = cfg.get("ollama", {}).get("model", "")
-    return jsonify({"models": models, "current": current})
+    return jsonify({
+        "models": installed,
+        "current": current,
+        # 推荐模型 + 是否已安装（配置页「推荐模型」区渲染用）
+        "recommended": [
+            dict(m, installed=m["name"] in installed) for m in RECOMMENDED_MODELS
+        ],
+        "pulling": _autopull_state["running"],
+        "pull_info": {
+            "model": _autopull_state["model"],
+            "progress": _autopull_state["progress"],
+            "message": _autopull_state["message"],
+            "error": _autopull_state["error"],
+        },
+    })
+
+@app.route("/api/models/pull", methods=["POST"])
+def api_models_pull():
+    """手动触发模型拉取（后台线程执行，立即返回；进度见配置页/仪表盘）
+
+    body.model 可选：不传则拉取当前配置的模型；传了（推荐模型按钮 /
+    自定义模型输入框）会先校验名称格式，避免把明显错误的输入发给 Ollama。
+    """
+    body = request.get_json(silent=True) or {}
+    model = (body.get("model") or "").strip()
+    if model and not _MODEL_NAME_RE.match(model):
+        return jsonify({
+            "success": False,
+            "message": f"模型名称格式不正确：「{model}」，应形如 qwen3.5:4b "
+                       f"（仅字母/数字/._-/:@+，不含空格）",
+        }), 400
+    model = model or None
+    already = _autopull_state["running"]
+    start_autopull(model=model, reason="手动")
+    return jsonify({
+        "success": True,
+        "running": _autopull_state["running"],
+        "model": model or load_config().get("ollama", {}).get("model", ""),
+        "message": "拉取任务已在进行中" if already else "已开始拉取所选模型",
+    })
 
 @app.route("/api/devices")
 def api_get_devices():
@@ -684,6 +722,7 @@ def api_run_action(action):
         "push_select": [sys.executable, "push.py", "select"],
         "push_push": [sys.executable, "push.py", "push"],
         "retry": [sys.executable, "score.py", "retry"],
+        "rescore": [sys.executable, "score.py", "rescore"],
         "build_index": None,  # 在 start() 中动态构建命令
     }
     
@@ -696,8 +735,8 @@ def api_run_action(action):
     if action not in allowed_async:
         return jsonify({"success": False, "error": f"未知操作: {action}"}), 400
     
-    # 长时间操作（评分/重试）→ 后台异步执行
-    if action in ("score_full", "score_auto", "score_run", "retry", "build_index"):
+    # 长时间操作（评分/重试/重评）→ 后台异步执行
+    if action in ("score_full", "score_auto", "score_run", "retry", "rescore", "build_index"):
         if process_mgr.running:
             return jsonify({"success": False, "error": "已有任务正在运行，请等待或先停止"}), 409
         from webui.scheduler import is_scheduler_busy
@@ -709,16 +748,47 @@ def api_run_action(action):
     result = run_command(allowed_async[action])
     return jsonify(result)
 
+def _active_process_manager():
+    """返回当前正在执行的进程管理器（定时任务优先），无则返回 None"""
+    if scheduled_process_mgr.running:
+        return scheduled_process_mgr
+    if process_mgr.running:
+        return process_mgr
+    return None
+
 @app.route("/api/action/stop", methods=["POST"])
 def api_stop_action():
-    """停止正在运行的任务"""
-    ok = process_mgr.stop()
-    return jsonify({"success": ok, "message": "已停止" if ok else "没有运行中的任务"})
+    """停止正在运行的任务（手动或定时）"""
+    mgr = _active_process_manager()
+    ok = mgr.stop() if mgr else False
+    return jsonify({"success": ok, "message": "正在停止…" if ok else "没有运行中的任务"})
+
+@app.route("/api/action/pause", methods=["POST"])
+def api_pause_action():
+    """暂停运行中的任务（挂起进程树，让出系统资源）"""
+    mgr = _active_process_manager()
+    if not mgr:
+        return jsonify({"success": False, "error": "没有运行中的任务"})
+    return jsonify(mgr.pause())
+
+@app.route("/api/action/resume", methods=["POST"])
+def api_resume_action():
+    """恢复已暂停的任务"""
+    mgr = _active_process_manager()
+    if not mgr:
+        return jsonify({"success": False, "error": "没有运行中的任务"})
+    return jsonify(mgr.resume())
 
 @app.route("/api/progress")
 def api_get_progress():
-    """获取实时进度"""
-    return jsonify(process_mgr.get_status())
+    """获取实时进度（定时任务执行时同样可监控，source 标识来源）"""
+    sched_status = scheduled_process_mgr.get_status()
+    if sched_status.get("running"):
+        sched_status["source"] = "scheduled"
+        return jsonify(sched_status)
+    status = process_mgr.get_status()
+    status["source"] = "manual"
+    return jsonify(status)
 
 @app.route("/api/pending-count")
 def api_get_pending_count():
@@ -994,7 +1064,10 @@ def api_photo_thumb():
 
     try:
         from PIL import Image
+        from orientation import exif_transpose
         img = Image.open(path)
+        # 与推送流程一致：按 EXIF 方向转正后再出缩略图，竖拍照片不倒置
+        img, _, _ = exif_transpose(img, logger=app.logger, label=os.path.basename(path))
         img = img.convert("RGB")
         img.thumbnail((320, 320))
         buf = BytesIO()
@@ -1005,6 +1078,73 @@ def api_photo_thumb():
     resp = app.response_class(buf.getvalue(), mimetype="image/jpeg")
     resp.headers["Cache-Control"] = "public, max-age=86400"
     return resp
+
+@app.route("/api/today-push")
+def api_today_push():
+    """今日推送的照片及其 AI 识别信息（供面板"今日推送"卡片展示）。
+
+    数据源：data/push_history.json（push.py 推送成功后写入），
+    再按相对路径/文件名反查 photo_scores 表补全评分、场景、描述、标签。
+    """
+    from config_module import normalize_path as _norm, to_relative as _to_rel
+
+    cfg = load_config()
+    photo_dir = cfg.get("paths", {}).get("photo_dir", "")
+    db_path = Path(cfg.get("paths", {}).get("score_db", ""))
+    today = datetime.now().strftime("%Y-%m-%d")
+
+    hist_file = Path(os.environ.get("DATA_DIR", SCRIPT_DIR / "data")) / "push_history.json"
+    todays = []
+    if hist_file.exists():
+        try:
+            entries = json.loads(hist_file.read_text(encoding="utf-8"))
+            if isinstance(entries, list):
+                todays = [e for e in entries
+                          if isinstance(e, dict) and str(e.get("ts", "")).startswith(today)]
+        except Exception as e:
+            return jsonify({"date": today, "items": [], "error": f"推送历史读取失败: {e}"}), 500
+
+    # 反查评分库：相对路径索引 + 文件名兜底（与 push.py 的匹配策略一致）
+    by_rel, by_name = {}, {}
+    if db_path.exists() and todays:
+        try:
+            conn = sqlite3.connect(str(db_path), timeout=10)
+            conn.row_factory = sqlite3.Row
+            try:
+                rows = conn.execute(
+                    "SELECT file_hash, file_name, file_path, vlm_score, vlm_scene, "
+                    "vlm_desc, vlm_tags, vlm_highlights, shoot_date "
+                    "FROM photo_scores WHERE vlm_done = 1"
+                ).fetchall()
+            finally:
+                conn.close()
+            for r in rows:
+                rel = _norm(_to_rel(r["file_path"] or "", photo_dir))
+                by_rel.setdefault(rel, r)
+                if r["file_name"]:
+                    by_name.setdefault(r["file_name"], r)
+        except Exception as e:
+            app.logger.error(f"/api/today-push 查询评分库失败: {e}")
+
+    items = []
+    for e in reversed(todays):  # 最新一次排最前
+        rel = _norm(e.get("rel_path") or "")
+        row = by_rel.get(rel) or by_name.get(os.path.basename(rel))
+        items.append({
+            "ts": e.get("ts", ""),
+            "device": e.get("device", ""),
+            "shoot_date": e.get("shoot_date") or ((row["shoot_date"] if row else "") or ""),
+            "matched": bool(row),
+            "file_hash": row["file_hash"] if row else "",
+            "file_name": row["file_name"] if row else os.path.basename(rel),
+            "score": row["vlm_score"] if row else None,
+            "scene": ((row["vlm_scene"] if row else "") or ""),
+            "description": ((row["vlm_desc"] if row else "") or ""),
+            "tags": ((row["vlm_tags"] if row else "") or ""),
+            "highlights": ((row["vlm_highlights"] if row else "") or ""),
+        })
+
+    return jsonify({"date": today, "items": items})
 
 # ─── 健康检查 API ──────────────────────────────────────────────
 
@@ -1022,11 +1162,19 @@ def api_health_fix():
 
 @app.route("/api/health/pull-model", methods=["POST"])
 def api_pull_model():
-    """拉取 Ollama 模型"""
-    from webui.health import try_pull_model
+    """拉取 Ollama 模型（兼容旧路径 /api/health/pull-model）
+
+    原先走 health.try_pull_model 依赖 ollama 命令行，而 webui 容器内没有该
+    命令，必然失败；改为统一走 HTTP API 的后台拉取，与启动自检同一套逻辑。
+    """
     cfg = load_config()
-    success = try_pull_model(cfg)
-    return jsonify({"success": success})
+    started = start_autopull(reason="健康检查")
+    if not started and not _autopull_state["running"]:
+        # 连启动都失败（极少见），退回同步拉取路径
+        from webui.health import try_pull_model
+        return jsonify({"success": try_pull_model(cfg)})
+    return jsonify({"success": True, "running": _autopull_state["running"],
+                    "message": "拉取任务已在进行中" if not started else "已开始后台拉取"})
 
 @app.route("/api/health/restart-ollama", methods=["POST"])
 def api_restart_ollama():
@@ -1215,7 +1363,7 @@ def api_setup_apply():
                 default_tasks.append({
                     "id": f"task_{uuid.uuid4().hex[:8]}",
                     "name": "增量评分",
-                    "action": "score_full",
+                    "action": "score_auto",
                     "schedule_type": "interval",
                     "interval_seconds": 1800,
                     "enabled": True,
@@ -1233,6 +1381,19 @@ def api_setup_apply():
                     "cron": "0 8 * * *",
                     "enabled": True,
                     "description": "每天早上8点：选片推送至 Note4",
+                    "created_at": datetime.now().isoformat(),
+                    "last_run": None,
+                })
+
+            if "同步索引" not in existing_names and not any(t.get("action") == "build_index" for t in tasks):
+                default_tasks.append({
+                    "id": f"task_{uuid.uuid4().hex[:8]}",
+                    "name": "同步索引",
+                    "action": "build_index",
+                    "schedule_type": "interval",
+                    "interval_seconds": 3600,
+                    "enabled": True,
+                    "description": "每小时：重新扫描照片目录，同步索引与评分库（自动移除已删除照片）",
                     "created_at": datetime.now().isoformat(),
                     "last_run": None,
                 })
@@ -1268,6 +1429,7 @@ def migrate_legacy_default_tasks():
                 and t.get("schedule_type") == "cron"
                 and t.get("cron") == "0 3 * * *"):
             t["name"] = "增量评分"
+            t["action"] = "score_auto"
             t["schedule_type"] = "interval"
             t["interval_seconds"] = 1800
             t.pop("cron", None)
@@ -1276,6 +1438,34 @@ def migrate_legacy_default_tasks():
     if changed:
         save_tasks(tasks)
     return changed
+
+
+def ensure_hourly_index_task():
+    """确保存在「同步索引」定时任务：每小时重新扫描照片目录，
+    同步索引与评分库（自动移除已删除照片的记录），防止推送时查无此项。
+
+    已有任意 build_index 任务（含禁用状态）时不重复创建；
+    若需永久移除请用「禁用」而非删除（删除后下次启动会自动补建）。
+    """
+    from webui.scheduler import load_tasks, save_tasks
+    tasks = load_tasks()
+    if any(t.get("action") == "build_index" for t in tasks):
+        return False
+
+    import uuid
+    tasks.append({
+        "id": f"task_{uuid.uuid4().hex[:8]}",
+        "name": "同步索引",
+        "action": "build_index",
+        "schedule_type": "interval",
+        "interval_seconds": 3600,
+        "enabled": True,
+        "description": "每小时：重新扫描照片目录，同步索引与评分库（自动移除已删除照片）",
+        "created_at": datetime.now().isoformat(),
+        "last_run": None,
+    })
+    save_tasks(tasks)
+    return True
 
 
 if __name__ == "__main__":
@@ -1307,7 +1497,7 @@ if __name__ == "__main__":
             {
                 "id": f"task_{uuid.uuid4().hex[:8]}",
                 "name": "每日增量评分",
-                "action": "score_full",
+                "action": "score_auto",
                 "schedule_type": "cron",
                 "cron": "0 3 * * *",
                 "enabled": True,
@@ -1338,9 +1528,19 @@ if __name__ == "__main__":
     except Exception as e:
         print(f"  ⚠️ 定时任务迁移失败: {e}")
 
+    # 确保存在每小时同步索引任务（照片增删后自动同步索引与评分库）
+    try:
+        if ensure_hourly_index_task():
+            print("  ✅ 已创建定时任务: 同步索引（每小时）")
+    except Exception as e:
+        print(f"  ⚠️ 创建同步索引任务失败: {e}")
+
     # 定时任务与手动任务互斥：调度器触发前检查手动任务状态
     scheduler.set_busy_checker(lambda: process_mgr.running)
     scheduler.start()
+
+    # 暂停功能依赖 psutil：缺失时后台自动安装（不阻塞启动）
+    ensure_psutil_async()
 
     port = int(os.environ.get("WEBUI_PORT", 5000))
     host = os.environ.get("WEBUI_HOST", "0.0.0.0")
@@ -1349,19 +1549,24 @@ if __name__ == "__main__":
     print(f"   数据库: {DB_PATH}")
     print(f"   定时任务: {TASKS_FILE}")
 
-    # 检查 Ollama 连接
+    # 检查 Ollama 连接 + 模型可用性（缺失则后台自动拉取，无需人工干预）
     print("  🔍 检查 Ollama ...", end=" ", flush=True)
     ostatus = check_ollama()
+    _model_now = _autopull_resolve()[1]
     if ostatus["running"]:
         print("✅")
         if ostatus.get("model_loaded"):
-            print(f"  📦 模型 {ostatus['models'][0] if ostatus.get('models') else '-'} 已就绪")
+            print(f"  📦 模型已就绪: {_model_now}")
+            # 预热模型
+            warmup_ollama()
         else:
-            print(f"  📦 模型未拉取，请执行: ollama pull qwen2.5vl:7b")
-        # 预热模型
-        warmup_ollama()
+            print(f"  📦 模型未安装，已在后台自动拉取: {_model_now}")
+            print("     （拉取需几分钟，进度见仪表盘「Ollama 状态」卡片）")
+            start_autopull(reason="启动")
     else:
         print(f"❌ ({ostatus.get('error', '未知错误')})")
         print("  ⚠️ 请确保 Ollama 已启动: ollama serve")
+        # Ollama 可能还没就绪，后台线程会持续重试直到模型可用
+        start_autopull(reason="启动")
 
     app.run(host=host, port=port, debug=False)

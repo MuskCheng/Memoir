@@ -137,6 +137,49 @@ body::after {
   box-shadow: 0 0 0 1px rgba(0,229,255,.25), 0 0 16px rgba(0,229,255,.12);
 }
 .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.hint { font-size: 11px; color: var(--muted); margin-top: 6px; line-height: 1.6; }
+.hint code, .pull-text code { background: rgba(255,255,255,.07); padding: 1px 6px; border-radius: 6px; font-size: 11px; }
+
+/* ─── 配置页：圆角矩形风格（输入框/卡片/按钮统一） ────────── */
+#page-config .card { border-radius: 16px; }
+#page-config .form-group input,
+#page-config .form-group select,
+#page-config .form-group textarea { border-radius: 10px; padding: 10px 14px; }
+#page-config .btn { border-radius: 10px; }
+
+/* ─── 模型拉取区（推荐模型 + 自定义模型） ─────────────────── */
+.model-list { display: flex; flex-direction: column; gap: 10px; }
+.model-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  background: rgba(4,7,14,.55); border: 1px solid var(--border);
+  border-radius: 12px; padding: 10px 14px;
+  transition: border-color .2s, box-shadow .2s;
+}
+.model-item:hover { border-color: rgba(0,229,255,.35); box-shadow: 0 0 14px rgba(0,229,255,.07); }
+.model-item .mi-name { font-size: 13px; font-weight: 600; }
+.model-item .mi-desc { font-size: 11px; color: var(--muted); margin-top: 2px; }
+.model-item .mi-act { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+.mi-badge {
+  display: inline-block; font-size: 10px; padding: 1px 6px; border-radius: 6px;
+  background: rgba(0,229,255,.12); color: var(--accent);
+  border: 1px solid rgba(0,229,255,.3); margin-left: 6px; vertical-align: 1px;
+}
+.mi-state { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.mi-state.ok { color: var(--green); }
+.mi-state.cur { color: var(--accent); }
+
+/* ─── 拉取进度条 ─────────────────────────────────────────── */
+.pull-bar {
+  height: 8px; border-radius: 999px; background: rgba(255,255,255,.06);
+  border: 1px solid var(--border); overflow: hidden;
+}
+.pull-bar-fill {
+  height: 100%; width: 0%; border-radius: 999px;
+  background: linear-gradient(90deg, #0090c9, #00e5ff);
+  transition: width .4s ease;
+}
+.pull-text { font-size: 11px; color: var(--muted); margin-top: 6px; word-break: break-all; }
+.pull-text.err { color: var(--red); }
 
 /* ─── 按钮 ───────────────────────────────────────────────── */
 .btn {
@@ -215,10 +258,12 @@ body::after {
 /* ─── 日志 ───────────────────────────────────────────────── */
 .log-container {
   background: #030509; border: 1px solid var(--border);
-  border-radius: 4px; padding: 12px;
+  border-radius: 10px; padding: 12px;
   font-family: var(--font-tech);
   font-size: 12px; line-height: 1.65;
-  max-height: 500px; overflow-y: auto; color: #8fb0c4;
+  width: 100%; box-sizing: border-box;
+  min-height: 320px;
+  max-height: calc(100vh - 210px); overflow-y: auto; color: #8fb0c4;
   box-shadow: inset 0 0 32px rgba(0,0,0,.6);
 }
 .log-line { white-space: pre-wrap; word-break: break-all; }
@@ -235,6 +280,9 @@ body::after {
 .action-card:hover { border-color: rgba(0,229,255,.4); box-shadow: 0 4px 20px rgba(0,0,0,.45), 0 0 16px rgba(0,229,255,.06); }
 .action-card .info h4 { font-size: 13px; letter-spacing: .5px; }
 .action-card .info p { font-size: 11px; color: var(--muted); margin-top: 2px; }
+/* 描述再长也只换行，不挤扁右侧按钮 */
+.action-card .info { min-width: 0; }
+.action-card .btn { flex-shrink: 0; white-space: nowrap; }
 
 /* ─── 定时任务 ───────────────────────────────────────────── */
 .task-list { display: flex; flex-direction: column; gap: 8px; }
@@ -459,6 +507,7 @@ body::after {
 <symbol id="i-stop" viewBox="0 0 24 24"><rect width="14" height="14" x="5" y="5" rx="2"/></symbol>
 <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
 <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+<symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></symbol>
 <symbol id="i-wrench" viewBox="0 0 24 24"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></symbol>
 <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></symbol>
 </svg>
@@ -473,7 +522,7 @@ body::after {
   </div>
   <div class="nav-item active" data-page="dashboard" onclick="switchPage('dashboard')"><svg class="ic"><use href="#i-gauge"/></svg> 面板</div>
   <div class="nav-item" data-page="health" onclick="switchPage('health');loadHealth();"><svg class="ic"><use href="#i-pulse"/></svg> 健康检查</div>
-  <div class="nav-item" data-page="tasks" onclick="switchPage('tasks');loadTasks();"><svg class="ic"><use href="#i-clock"/></svg> 定时任务</div>
+      <div class="nav-item" data-page="tasks" onclick="switchPage('tasks');loadTasks();pollProgress();"><svg class="ic"><use href="#i-clock"/></svg> 定时任务</div>
   <div class="nav-item" data-page="config" onclick="switchPage('config');loadConfig();"><svg class="ic"><use href="#i-settings"/></svg> 配置</div>
   <div class="nav-item" data-page="logs" onclick="switchPage('logs');loadLogs();"><svg class="ic"><use href="#i-file"/></svg> 日志</div>
   <div class="nav-item" data-page="gallery" onclick="switchPage('gallery');loadGallery();"><svg class="ic"><use href="#i-image"/></svg> 已评分</div>
@@ -775,21 +824,21 @@ function setupLoadModels() {
       setupState.ollamaModels = data.models || [];
       if (data.models.length === 0) {
         sel.innerHTML = '<option value="">无可用模型</option>';
-        status.textContent = '⚠️ 未发现模型，请先拉取: ollama pull qwen2.5vl:7b';
+        status.textContent = '⚠️ 未发现模型，初始化完成后系统会自动拉取（首次需几分钟）';
         status.style.color = 'var(--yellow)';
       } else {
-        sel.innerHTML = data.models.map(m =>
-          `<option value="${m}" ${m === data.current ? 'selected' : ''}>${m}</option>`
-        ).join('');
-        status.textContent = '✅ 已连接，发现 ' + data.models.length + ' 个模型';
+        const installed = data.models || [];
+        const list = installed.slice();
+        // 环境变量/当前配置指定的模型即使还没拉取，也要能选到，
+        // 否则会被静默换成列表里的第一个模型
+        const want = setupState.envConfig.ollama_model || data.current || '';
+        if (want && !list.includes(want)) list.push(want);
+        sel.innerHTML = list.map(m => {
+          const missing = installed.includes(m) ? '' : '（未安装）';
+          return `<option value="${m}" ${m === want ? 'selected' : ''}>${m}${missing}</option>`;
+        }).join('');
+        status.textContent = '✅ 已连接，发现 ' + installed.length + ' 个模型';
         status.style.color = 'var(--green)';
-
-        // 如果有环境变量指定的模型，优先选中
-        const envModel = setupState.envConfig.ollama_model;
-        if (envModel) {
-          const opt = Array.from(sel.options).find(o => o.value === envModel);
-          if (opt) opt.selected = true;
-        }
       }
       sel.disabled = false;
     })
@@ -970,6 +1019,17 @@ document.addEventListener('DOMContentLoaded', () => {
       </div>
     </div>
 
+    <!-- 📡 今日推送 -->
+    <div class="card" id="today-push-card" style="margin-bottom:24px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <h3 style="font-size:14px;"><svg class="ic"><use href="#i-signal"/></svg> 今日推送</h3>
+        <span id="today-push-meta" style="font-size:12px;color:var(--muted);"></span>
+      </div>
+      <div id="today-push-body">
+        <div style="padding:16px 0;text-align:center;color:var(--muted);font-size:13px;">加载中...</div>
+      </div>
+    </div>
+
     <div class="grid" id="stats-grid">
       <div class="card"><div class="label">索引照片</div><div class="value" id="stat-index-total">-</div></div>
       <div class="card"><div class="label">照片总数</div><div class="value" id="stat-total">-</div></div>
@@ -1007,9 +1067,11 @@ document.addEventListener('DOMContentLoaded', () => {
     <div class="progress-section card" id="progress-section" style="display:none;">
       <div style="display:flex;justify-content:space-between;align-items:center;">
         <h3 style="font-size:14px;"><svg class="ic"><use href="#i-rotate"/></svg> <span id="progress-title">任务执行中</span></h3>
-        <div>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span id="progress-source-badge" style="display:none;font-size:11px;color:var(--yellow);">⏰ 定时任务</span>
           <span id="progress-status" style="font-size:12px;color:var(--green);">运行中</span>
-          <button class="btn btn-danger btn-sm" onclick="stopTask()" style="margin-left:8px;"><svg class="ic"><use href="#i-stop"/></svg> 停止</button>
+          <button class="btn btn-ghost btn-sm" id="btn-pause-task" onclick="togglePauseTask()" title="挂起进程让出系统资源，可随时继续">⏸️ 暂停</button>
+          <button class="btn btn-danger btn-sm" onclick="stopTask()"><svg class="ic"><use href="#i-stop"/></svg> 停止</button>
         </div>
       </div>
       <div class="progress-bar-bg"><div class="progress-bar-fill" id="progress-bar"></div></div>
@@ -1072,6 +1134,22 @@ document.addEventListener('DOMContentLoaded', () => {
         <span id="scheduler-status" style="font-size:12px;">加载中...</span>
       </div>
     </div>
+    <!-- 运行中任务实时监控 -->
+    <div class="card" id="task-running-banner" style="display:none;margin-bottom:16px;border-color:rgba(0,255,157,.35);">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+        <h3 style="font-size:13px;"><span id="trb-icon">⏰</span> <span id="trb-label">任务执行中</span></h3>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span id="trb-status" style="font-size:12px;color:var(--green);">运行中</span>
+          <button class="btn btn-ghost btn-sm" id="trb-btn-pause" onclick="togglePauseTask()" title="挂起进程让出系统资源，可随时继续">⏸️ 暂停</button>
+          <button class="btn btn-danger btn-sm" onclick="stopTask()">⏹️ 停止</button>
+        </div>
+      </div>
+      <div class="progress-bar-bg"><div class="progress-bar-fill" id="trb-bar" style="width:0%;"></div></div>
+      <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin-top:4px;">
+        <span id="trb-info">-</span>
+        <span id="trb-percent" style="font-family:var(--font-tech);color:var(--accent);">0%</span>
+      </div>
+    </div>
     <div class="task-list" id="task-list-container">
       <div class="task-empty"><div class="loading"><div class="spinner"></div>加载任务中...</div></div>
     </div>
@@ -1084,9 +1162,8 @@ document.addEventListener('DOMContentLoaded', () => {
       <p>修改后点击保存，重启容器生效</p>
     </div>
 
-    <div style="display:grid;grid-template-columns:2fr 1fr;gap:24px;">
-      <div class="card">
-        <h3 style="font-size:14px;margin-bottom:16px;">📂 路径配置</h3>
+    <div class="card">
+      <h3 style="font-size:14px;margin-bottom:16px;">📂 路径配置</h3>
         <div class="form-group"><label>照片目录 (photo_dir)</label><input id="cfg-photo_dir" placeholder="/photos"></div>
         <div class="form-group"><label>数据目录 (project_dir)</label><input id="cfg-project_dir" placeholder="/data"></div>
         <div class="form-group"><label>索引文件</label><input id="cfg-index_file" placeholder="/data/index.txt"></div>
@@ -1100,14 +1177,39 @@ document.addEventListener('DOMContentLoaded', () => {
           <div class="form-group"><label>API 地址</label><input id="cfg-input-ollama-url" placeholder="http://localhost:11434"></div>
           <div class="form-group"><label>超时（秒）</label><input id="cfg-ollama-timeout" placeholder="200"></div>
         </div>
-        <div class="form-group"><label>模型选择</label>
+
+        <!-- ① 选择本项目实际使用的模型 -->
+        <div class="form-group"><label>使用模型（本项目评分所用）</label>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
             <select id="cfg-ollama-model" style="flex:1;">
               <option value="">加载模型列表中...</option>
             </select>
-            <button class="btn btn-ghost btn-sm" onclick="loadModels()"><svg class="ic"><use href="#i-refresh"/></svg> 刷新</button>
+            <button class="btn btn-ghost btn-sm" onclick="loadModels()"><svg class="ic"><use href="#i-refresh"/></svg> 刷新列表</button>
           </div>
+          <div class="hint">选好后点底部「💾 保存配置」生效。列表 = Ollama 已安装模型 + 当前配置的模型（未安装会标注）</div>
         </div>
+
+        <!-- ② 推荐模型一键拉取 -->
+        <div class="form-group"><label>推荐模型</label>
+          <div id="rec-model-list" class="model-list"><div class="hint">加载中…</div></div>
+        </div>
+
+        <!-- ③ 自定义模型拉取 -->
+        <div class="form-group"><label>自定义模型</label>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <input id="cfg-custom-model" style="flex:1;" placeholder="填写准确名称，如 qwen3.5:0.6b / gemma3:4b">
+            <button class="btn btn-ghost btn-sm" id="custom-pull-btn" onclick="pullCustomModel()"><svg class="ic"><use href="#i-download"/></svg> 拉取</button>
+          </div>
+          <div class="hint">名称须与 Ollama 仓库<b>完全一致</b>（含冒号后的尺寸）。拉取完成后到上方「使用模型」选中它并保存</div>
+        </div>
+
+        <!-- ④ 拉取进度（推荐/自定义拉取共用；启动自检时也会显示） -->
+        <div class="form-group" id="pull-progress-group" style="display:none;">
+          <label>拉取进度 <span id="pull-model-name" style="color:var(--accent);"></span></label>
+          <div class="pull-bar"><div class="pull-bar-fill" id="pull-fill"></div></div>
+          <div class="pull-text" id="pull-text"></div>
+        </div>
+
         <div class="form-group"><label>CPU 线程数</label><input id="cfg-num_thread" placeholder="4"></div>
 
         <h3 style="font-size:14px;margin:20px 0 16px;">📡 推送配置</h3>
@@ -1128,14 +1230,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
         <div style="margin-top:20px;display:flex;gap:12px;">
           <button class="btn btn-primary" onclick="saveConfig()">💾 保存配置</button>
-          <button class="btn btn-ghost" onclick="loadConfig()"><svg class="ic"><use href="#i-refresh"/></svg> 刷新</button>
+          <button class="btn btn-ghost" onclick="loadConfig()"><svg class="ic"><use href="#i-refresh"/></svg> 重载</button>
         </div>
-      </div>
-
-      <div class="card">
-        <h3 style="font-size:14px;margin-bottom:16px;">📋 当前配置预览</h3>
-        <pre id="config-preview" style="font-size:11px;color:var(--muted);white-space:pre-wrap;word-break:break-all;max-height:600px;overflow-y:auto;"></pre>
-      </div>
     </div>
   </div>
 
@@ -1216,6 +1312,10 @@ document.addEventListener('DOMContentLoaded', () => {
       <div class="action-card">
         <div class="info"><h4><svg class="ic"><use href="#i-rotate"/></svg>重试失败</h4><p>重新处理评分失败的照片</p></div>
         <button class="btn btn-danger btn-sm" onclick="runLongTask('retry')">执行</button>
+      </div>
+      <div class="action-card">
+        <div class="info"><h4><svg class="ic"><use href="#i-refresh"/></svg>补评语义字段</h4><p>给老照片补上「主体/景别/回忆价值」</p></div>
+        <button class="btn btn-primary btn-sm" onclick="runLongTask('rescore')">执行</button>
       </div>
       <div class="action-card">
         <div class="info"><h4><svg class="ic"><use href="#i-database"/></svg>建立索引</h4><p>扫描照片目录，生成索引文件</p></div>
@@ -1429,9 +1529,21 @@ function loadDashboard() {
       const otext = document.getElementById('ollama-status-text');
       const omodelInfo = document.getElementById('ollama-models-info');
       if (data.ollama && data.ollama.running) {
-        odot.style.background = 'var(--green)';
-        otext.textContent = data.config.ollama_model + ' ✅';
-        omodelInfo.textContent = '已加载 ' + data.ollama.model_count + ' 个模型';
+        const pull = data.pull || {};
+        if (pull.running) {
+          // 后台正在自动拉取模型（启动自检或手动触发）→ 显示实时进度
+          odot.style.background = 'var(--accent)';
+          otext.textContent = (pull.model || data.config.ollama_model) + ' ⬇️ 拉取中';
+          omodelInfo.textContent = (pull.progress || 0) + '% · ' + (pull.message || '正在拉取模型…');
+        } else {
+          // 绿勾表示「服务在线」，模型是否就绪要看 model_loaded（精确匹配模型名）
+          const modelReady = !!data.ollama.model_loaded;
+          odot.style.background = modelReady ? 'var(--green)' : 'var(--yellow)';
+          otext.textContent = data.config.ollama_model + (modelReady ? ' ✅' : ' ⚠️ 未安装');
+          omodelInfo.innerHTML = '已安装 ' + data.ollama.model_count + ' 个模型'
+            + (modelReady ? ''
+               : '，需拉取: <code>ollama pull ' + data.config.ollama_model + '</code>');
+        }
       } else {
         odot.style.background = 'var(--red)';
         otext.textContent = 'Ollama 未连接';
@@ -1476,16 +1588,13 @@ function loadConfig() {
       document.getElementById('cfg-min_score').value = v(['scoring','min_score_threshold'], 0);
       document.getElementById('cfg-decay').value = v(['scoring','decay_factor'], 0.15);
 
-      // 预览
-      document.getElementById('config-preview').textContent = JSON.stringify(cfg, null, 2);
-
-      // 设置当前模型
+      // 设置当前模型（loadModels 已按 data.current 选中，这里仅兜底）
       const currentModel = v(['ollama','model'], '');
       const sel = document.getElementById('cfg-ollama-model');
       const opt = Array.from(sel.options).find(o => o.value === currentModel);
       if (opt) opt.selected = true;
     })
-    .catch(e => { showToast('加载配置失败', 'error'); document.getElementById('config-preview').textContent = '加载失败: ' + e.message; });
+    .catch(e => { showToast('加载配置失败：' + e.message, 'error'); });
   loadModels();
 }
 
@@ -1529,23 +1638,131 @@ function saveConfig() {
 
 function loadModels() {
   const sel = document.getElementById('cfg-ollama-model');
-  sel.disabled = true; sel.innerHTML = '<option value="">加载中...</option>';
+  if (!sel) return;
   fetch('/api/models')
     .then(r => r.json())
-    .then(data => {
-      if (data.models.length === 0) {
-        sel.innerHTML = '<option value="">无可用模型</option>';
-      } else {
-        sel.innerHTML = data.models.map(m =>
-          `<option value="${m}" ${m === data.current ? 'selected' : ''}>${m}</option>`
-        ).join('');
-      }
-      sel.disabled = false;
-    })
+    .then(data => renderModels(data))
     .catch(() => {
       sel.innerHTML = '<option value="">连接 Ollama 失败</option>';
       sel.disabled = false;
+      const rl = document.getElementById('rec-model-list');
+      if (rl) rl.innerHTML = '<div class="hint">⚠️ 连接 Ollama 失败，无法获取模型列表</div>';
     });
+}
+
+// 渲染：使用模型下拉 + 推荐模型卡片 + 拉取进度（吃 /api/models 响应）
+function renderModels(data) {
+  const sel = document.getElementById('cfg-ollama-model');
+  const installed = data.models || [];
+  const list = installed.slice();
+  // 配置里的模型即使 Ollama 没列出（还没拉取/名称为空），也必须留在选项里，
+  // 否则点「保存配置」会把它静默替换成列表里的第一个模型
+  if (data.current && !list.includes(data.current)) list.push(data.current);
+  // 拉取期间每 3s 会重渲染：保留用户已手动选择的值，别打回配置值
+  const keep = list.includes(sel.value) ? sel.value : null;
+  sel.disabled = false;
+  if (list.length === 0) {
+    sel.innerHTML = '<option value="">无可用模型</option>';
+  } else {
+    const want = keep || data.current;
+    sel.innerHTML = list.map(m => {
+      const missing = !installed.includes(m) ? '（未安装）' : '';
+      return `<option value="${m}" ${m === want ? 'selected' : ''}>${m}${missing}</option>`;
+    }).join('');
+  }
+
+  // 推荐模型卡片：体积说明 + 安装状态 + 一键拉取
+  const rl = document.getElementById('rec-model-list');
+  if (rl && data.recommended) {
+    rl.innerHTML = data.recommended.map(m => {
+      const isInstalled = !!m.installed;
+      const isCurrent = m.name === data.current;
+      let state = '';
+      if (isCurrent) state = '<span class="mi-state cur">● 使用中</span>';
+      else if (isInstalled) state = '<span class="mi-state ok">✓ 已安装</span>';
+      const btn = (isInstalled && isCurrent) ? ''
+        : `<button class="btn btn-ghost btn-sm" onclick="pullModel('${m.name}')" ${data.pulling ? 'disabled' : ''}>
+             <svg class="ic"><use href="#i-download"/></svg>${isInstalled ? '重新拉取' : '拉取'}</button>`;
+      return `<div class="model-item">
+        <div class="mi-info">
+          <div class="mi-name">${m.name}${m.default ? '<span class="mi-badge">默认</span>' : ''}</div>
+          <div class="mi-desc">${m.size} · ${m.desc}</div>
+        </div>
+        <div class="mi-act">${state}${btn}</div>
+      </div>`;
+    }).join('');
+  }
+
+  // 拉取进度条（推荐 / 自定义 / 启动自检共用）
+  const pg = document.getElementById('pull-progress-group');
+  const cbtn = document.getElementById('custom-pull-btn');
+  if (cbtn) cbtn.disabled = !!data.pulling;
+  const info = data.pull_info || {};
+  if (pg) {
+    if (data.pulling || info.error) {
+      pg.style.display = '';
+      document.getElementById('pull-model-name').textContent = info.model || '';
+      document.getElementById('pull-fill').style.width = (data.pulling ? (info.progress || 0) : 100) + '%';
+      const pt = document.getElementById('pull-text');
+      if (info.error && !data.pulling) {
+        pt.className = 'pull-text err';
+        pt.textContent = '❌ ' + info.error;
+      } else {
+        pt.className = 'pull-text';
+        pt.textContent = `${info.progress || 0}% · ${info.message || ''}`;
+      }
+    } else {
+      pg.style.display = 'none';
+    }
+  }
+
+  // 拉取中：3s 轮询刷新进度；拉完自动刷新去掉（未安装）标记
+  if (data.pulling) setTimeout(loadModels, 3000);
+}
+
+// 拉取指定模型（推荐卡片按钮 / 自定义按钮共用）。
+// 后端后台线程执行，进度由上面的 3s 轮询展示。
+function pullModel(model) {
+  model = (model || '').trim();
+  if (!model) {
+    const inp = document.getElementById('cfg-custom-model');
+    model = inp ? inp.value.trim() : '';
+  }
+  if (!model) {
+    showToast('请先填写要拉取的模型名称', 'error');
+    return;
+  }
+  const btn = document.getElementById('custom-pull-btn');
+  if (btn) btn.disabled = true;
+  fetch('/api/models/pull', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({model: model})
+  })
+    .then(r => r.json())
+    .then(d => {
+      if (btn) btn.disabled = false;
+      showToast(d.message || '已触发拉取', d.success ? 'success' : 'error');
+      loadModels();   // 立即展示进度条，成功后内部继续轮询
+      const inp = document.getElementById('cfg-custom-model');
+      if (d.success && inp) inp.value = '';
+    })
+    .catch(() => {
+      if (btn) btn.disabled = false;
+      showToast('触发拉取失败', 'error');
+    });
+}
+
+// 自定义模型：填写准确名称后拉取
+function pullCustomModel() {
+  const inp = document.getElementById('cfg-custom-model');
+  const name = inp ? inp.value.trim() : '';
+  if (!name) {
+    showToast('请填写准确的模型名称（含冒号尺寸，如 qwen3.5:0.6b）', 'error');
+    if (inp) inp.focus();
+    return;
+  }
+  pullModel(name);
 }
 
 // ─── 日志 ──────────────────────────────────────────────────────
@@ -1611,6 +1828,8 @@ function escapeHtml(str) {
 
 // ─── 实时进度监控 ──────────────────────────────────────────────
 let progressInterval = null;
+let currentPaused = false;   // 当前任务是否处于暂停态（由轮询同步）
+let currentRunning = false;  // 当前是否有任务在运行
 
 function runLongTask(action) {
   const btn = event.target;
@@ -1636,16 +1855,63 @@ function stopTask() {
   fetch('/api/action/stop', { method: 'POST' })
     .then(r => r.json())
     .then(data => {
-      if (data.success) showToast('⏹️ 任务已停止');
+      if (data.success) showToast('⏹️ 正在停止，保存断点后退出…');
+      else showToast('❌ ' + (data.message || '没有运行中的任务'), 'error');
     });
+}
+
+function togglePauseTask() {
+  // 暂停 = 挂起进程树让出 CPU/GPU；继续 = 恢复运行
+  const url = currentPaused ? '/api/action/resume' : '/api/action/pause';
+  fetch(url, { method: 'POST' })
+    .then(r => r.json())
+    .then(d => {
+      if (d.success) showToast(currentPaused ? '▶️ 任务已继续' : '⏸️ 已暂停，系统资源已让出');
+      else showToast('❌ ' + (d.error || d.message || '操作失败'), 'error');
+    })
+    .catch(e => showToast('❌ ' + e.message, 'error'));
+}
+
+function setPauseButtonState(paused, running) {
+  document.querySelectorAll('#btn-pause-task, #trb-btn-pause').forEach(btn => {
+    if (!btn) return;
+    btn.style.display = running ? '' : 'none';
+    btn.innerHTML = paused ? '▶️ 继续' : '⏸️ 暂停';
+  });
 }
 
 function showProgress(visible) {
   document.getElementById('progress-section').style.display = visible ? 'block' : 'none';
 }
 
+// 定时任务页顶部的运行中监控条
+function syncRunningBanner(p) {
+  const banner = document.getElementById('task-running-banner');
+  if (!banner) return;
+  if (p.running) {
+    banner.style.display = 'block';
+    document.getElementById('trb-icon').textContent = p.source === 'scheduled' ? '⏰' : '⚙️';
+    document.getElementById('trb-label').textContent = (p.source === 'scheduled' ? '[定时] ' : '') + (p.label || '任务执行中');
+    const st = document.getElementById('trb-status');
+    st.textContent = p.paused ? '⏸️ 已暂停' : '🔄 ' + (p.status_text || '运行中');
+    st.style.color = p.paused ? 'var(--yellow)' : 'var(--green)';
+    const percent = p.percent || 0;
+    document.getElementById('trb-bar').style.width = percent + '%';
+    document.getElementById('trb-percent').textContent = percent + '%';
+    const info = [];
+    if (p.total) info.push(`${p.current || 0}/${p.total} 张`);
+    info.push(p.elapsed_min ? `已用 ${Math.round(p.elapsed_min)} 分钟` : '启动中…');
+    if (p.remaining_min) info.push(`剩余约 ${Math.round(p.remaining_min)} 分钟`);
+    document.getElementById('trb-info').textContent = info.join(' · ');
+  } else {
+    banner.style.display = 'none';
+  }
+}
+
 function updateProgress(data) {
   const p = data;
+  currentPaused = !!(p.paused && p.running);
+  currentRunning = !!p.running;
   
   // 进度条
   document.getElementById('progress-bar').style.width = p.percent + '%';
@@ -1660,12 +1926,24 @@ function updateProgress(data) {
   document.getElementById('p-success').textContent = p.success || 0;
   document.getElementById('p-errors').textContent = p.errors || 0;
   document.getElementById('p-last-photo').textContent = p.last_photo || '-';
-  document.getElementById('progress-title').textContent = p.label || '任务执行中';
+  
+  // 来源（定时任务触发时高亮显示）与标题
+  document.getElementById('progress-source-badge').style.display =
+    p.source === 'scheduled' ? 'inline' : 'none';
+  document.getElementById('progress-title').textContent =
+    (p.source === 'scheduled' ? '⏰ [定时] ' : '') + (p.label || '任务执行中');
+  setPauseButtonState(currentPaused, currentRunning);
+  syncRunningBanner(p);
   
   const statusEl = document.getElementById('progress-status');
   if (p.running) {
-    statusEl.textContent = '🔄 ' + (p.status_text || '运行中');
-    statusEl.style.color = 'var(--green)';
+    if (p.paused) {
+      statusEl.textContent = '⏸️ 已暂停（资源已让出）';
+      statusEl.style.color = 'var(--yellow)';
+    } else {
+      statusEl.textContent = '🔄 ' + (p.status_text || '运行中');
+      statusEl.style.color = 'var(--green)';
+    }
     document.querySelector('#action-grid .btn-primary').textContent = '⏳';
   } else {
     const interrupted = p.interrupted;
@@ -1682,9 +1960,11 @@ function updateProgress(data) {
       setTimeout(() => showProgress(false), 10000);
     }
     stopProgressPolling();
+    setPauseButtonState(false, false);
     document.querySelector('#action-grid .btn-primary').textContent = '执行';
     loadDashboard();
     refreshPendingCount(); // 完成后刷新待处理数量
+    loadTodayPush(); // 推送类任务完成后刷新今日推送
   }
 }
 
@@ -1715,6 +1995,57 @@ function startLogPolling() {
 
 function stopLogPolling() {
   if (logInterval) { clearInterval(logInterval); logInterval = null; }
+}
+
+// ─── 今日推送 ────────────────────────────────────────────────
+function loadTodayPush() {
+  const body = document.getElementById('today-push-body');
+  if (!body) return;
+  fetch('/api/today-push')
+    .then(r => r.json())
+    .then(data => {
+      const items = data.items || [];
+      document.getElementById('today-push-meta').textContent =
+        items.length ? `共 ${items.length} 次推送` : '';
+      if (!items.length) {
+        body.innerHTML = '<div style="padding:16px 0;text-align:center;color:var(--muted);font-size:13px;">今日尚未推送</div>';
+        return;
+      }
+      const p = items[0]; // API 已按最新在前排序
+      const scoreColor = p.score == null ? 'var(--muted)'
+        : p.score >= 8 ? 'var(--green)' : p.score >= 6 ? 'var(--yellow)' : 'var(--red)';
+      const thumb = p.file_hash
+        ? `<img src="/api/photo/thumb?hash=${encodeURIComponent(p.file_hash)}" loading="lazy" alt=""
+               style="display:block;width:100%;height:180px;object-fit:cover;background:#030509;"
+               onerror="this.parentElement.style.display='none'">`
+        : `<div style="display:flex;align-items:center;justify-content:center;height:180px;color:var(--muted);font-size:12px;background:#030509;">无缩略图</div>`;
+
+      body.innerHTML = `
+        <div style="display:flex;gap:14px;margin-top:10px;flex-wrap:wrap;">
+          <div style="flex:0 0 240px;max-width:100%;border:1px solid var(--border);border-radius:3px;overflow:hidden;">
+            ${thumb}
+          </div>
+          <div style="flex:1;min-width:220px;display:flex;flex-direction:column;gap:6px;">
+            <div style="display:flex;justify-content:space-between;align-items:start;gap:8px;">
+              <div style="font-weight:600;font-size:14px;word-break:break-all;">${escapeHtml(p.file_name || '')}</div>
+              <div style="font-size:20px;font-weight:700;color:${scoreColor};white-space:nowrap;">${p.score != null ? Number(p.score).toFixed(1) : '-'}</div>
+            </div>
+            <div style="color:var(--muted);font-size:12px;">
+              ${p.ts ? '🕐 ' + p.ts.slice(11, 16) : ''}
+              ${p.device ? ' | 📡 ' + escapeHtml(p.device) : ''}
+              ${p.shoot_date ? ' | 📅 ' + escapeHtml(p.shoot_date) : ''}
+              ${p.scene ? ' | 🏷️ ' + escapeHtml(p.scene) : ''}
+            </div>
+            ${p.description ? `<div style="color:var(--text);font-size:12px;line-height:1.5;">${escapeHtml(p.description)}</div>` : ''}
+            ${p.tags ? `<div style="color:var(--muted);font-size:11px;">🏷️ ${escapeHtml(p.tags)}</div>` : ''}
+            ${p.highlights ? `<div style="color:var(--accent);font-size:11px;">✨ ${escapeHtml(p.highlights)}</div>` : ''}
+            ${!p.matched && p.file_name ? '<div style="color:var(--yellow);font-size:11px;">⚠️ 评分库中未找到该照片的识别信息</div>' : ''}
+          </div>
+        </div>`;
+    })
+    .catch(() => {
+      body.innerHTML = '<div style="padding:16px 0;text-align:center;color:var(--red);font-size:13px;">加载失败</div>';
+    });
 }
 
 // ─── 已评分照片展示 ──────────────────────────────────────────
@@ -1874,7 +2205,11 @@ function runPushWithDevice(selectId, btn) {
       resultDiv.innerHTML = '<pre style="margin:0;white-space:pre-wrap;word-break:break-all;">' +
         escapeHtml(JSON.stringify(res, null, 2)) + '</pre>';
     }
-    if (res.success) showToast('✅ 推送成功');
+    if (res.success) {
+      showToast('✅ 推送任务已启动');
+      showProgress(true);
+      startProgressPolling(); // 完成后由 updateProgress 刷新今日推送卡片
+    }
     else showToast('❌ ' + (res.error || '推送失败'), 'error');
   })
   .catch(e => { btn.disabled = false; btn.textContent = origText; showToast('❌ ' + e.message, 'error'); });
@@ -1963,57 +2298,76 @@ function runHealthFix() {
 // ─── 定时任务管理 ──────────────────────────────────────────────
 let availableActions = [];
 
-function loadTasks() {
+function renderTaskList(tasks) {
   const container = document.getElementById('task-list-container');
-  container.innerHTML = '<div class="task-empty"><div class="loading"><div class="spinner"></div>加载任务中...</div></div>';
   
+  if (tasks.length === 0) {
+    container.innerHTML = '<div class="task-empty">暂无定时任务，点击右上角「新建」创建</div>';
+    document.getElementById('scheduler-status').textContent = '暂无任务';
+    return;
+  }
+  
+  const enabled = tasks.filter(t => t.enabled).length;
+  document.getElementById('scheduler-status').textContent =
+    `共 ${tasks.length} 个任务（${enabled} 个活动）`;
+  
+  container.innerHTML = tasks.map(t => {
+    const icon = t.action_icon || '🔧';
+    const typeLabel = t.schedule_type === 'cron' ? `cron: ${t.cron}` :
+      t.schedule_type === 'interval' ? `每 ${Math.round(t.interval_seconds/60)} 分钟` :
+      t.schedule_type === 'once' ? `一次: ${t.run_at || ''}` : t.schedule_type;
+    const nextRun = t.next_run ? new Date(t.next_run).toLocaleString('zh-CN') : '—';
+    const lastRun = t.last_run ? new Date(t.last_run).toLocaleString('zh-CN') : '从未执行';
+    
+    return `<div class="task-item">
+      <div class="icon">${icon}</div>
+      <div class="info">
+        <h4>${escapeHtml(t.name)}</h4>
+        <p>${t.description ? escapeHtml(t.description) : t.action_label || ''}</p>
+        <div>
+          <span class="schedule-badge">${typeLabel}</span>
+          <span style="font-size:10px;color:var(--muted);margin-left:8px;">⏭️ ${nextRun}</span>
+          <span style="font-size:10px;color:var(--muted);margin-left:8px;">✅ ${lastRun}</span>
+        </div>
+      </div>
+      <div class="actions">
+        <button class="toggle ${t.enabled ? 'on' : ''}" title="${t.enabled ? '点击禁用' : '点击启用'}"
+          onclick="toggleTask('${t.id}', this)"></button>
+        <button class="btn btn-ghost btn-sm" onclick="editTask('${t.id}')">✏️</button>
+        <button class="btn btn-danger btn-sm" onclick="deleteTask('${t.id}')">🗑️</button>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function loadTasks(showSpinner = true) {
+  const container = document.getElementById('task-list-container');
+  if (showSpinner) {
+    container.innerHTML = '<div class="task-empty"><div class="loading"><div class="spinner"></div>加载任务中...</div></div>';
+  }
+  
+  return fetch('/api/tasks')
+    .then(r => r.json())
+    .then(data => {
+      availableActions = data.available_actions || [];
+      renderTaskList(data.tasks || []);
+    })
+    .catch(e => {
+      if (showSpinner) {
+        container.innerHTML = `<div class="task-empty" style="color:var(--red);">加载失败: ${e.message}</div>`;
+      }
+    });
+}
+
+function refreshTasksQuietly() {
+  // 静默刷新：不闪 loading、失败不打扰（用于开关后的数据同步）
   fetch('/api/tasks')
     .then(r => r.json())
     .then(data => {
       availableActions = data.available_actions || [];
-      const tasks = data.tasks || [];
-      
-      if (tasks.length === 0) {
-        container.innerHTML = '<div class="task-empty">暂无定时任务，点击右上角「新建」创建</div>';
-        document.getElementById('scheduler-status').textContent = '暂无任务';
-        return;
-      }
-      
-      const enabled = tasks.filter(t => t.enabled).length;
-      document.getElementById('scheduler-status').textContent =
-        `共 ${tasks.length} 个任务（${enabled} 个活动）`;
-      
-      container.innerHTML = tasks.map(t => {
-        const icon = t.action_icon || '🔧';
-        const typeLabel = t.schedule_type === 'cron' ? `cron: ${t.cron}` :
-          t.schedule_type === 'interval' ? `每 ${Math.round(t.interval_seconds/60)} 分钟` :
-          t.schedule_type === 'once' ? `一次: ${t.run_at || ''}` : t.schedule_type;
-        const nextRun = t.next_run ? new Date(t.next_run).toLocaleString('zh-CN') : '—';
-        const lastRun = t.last_run ? new Date(t.last_run).toLocaleString('zh-CN') : '从未执行';
-        
-        return `<div class="task-item">
-          <div class="icon">${icon}</div>
-          <div class="info">
-            <h4>${escapeHtml(t.name)}</h4>
-            <p>${t.description ? escapeHtml(t.description) : t.action_label || ''}</p>
-            <div>
-              <span class="schedule-badge">${typeLabel}</span>
-              <span style="font-size:10px;color:var(--muted);margin-left:8px;">⏭️ ${nextRun}</span>
-              <span style="font-size:10px;color:var(--muted);margin-left:8px;">✅ ${lastRun}</span>
-            </div>
-          </div>
-          <div class="actions">
-            <button class="toggle ${t.enabled ? 'on' : ''}" title="${t.enabled ? '点击禁用' : '点击启用'}"
-              onclick="toggleTask('${t.id}')"></button>
-            <button class="btn btn-ghost btn-sm" onclick="editTask('${t.id}')">✏️</button>
-            <button class="btn btn-danger btn-sm" onclick="deleteTask('${t.id}')">🗑️</button>
-          </div>
-        </div>`;
-      }).join('');
+      renderTaskList(data.tasks || []);
     })
-    .catch(e => {
-      container.innerHTML = `<div class="task-empty" style="color:var(--red);">加载失败: ${e.message}</div>`;
-    });
+    .catch(() => {});
 }
 
 function fillCron(expr) {
@@ -2130,22 +2484,40 @@ function deleteTask(taskId) {
     });
 }
 
-function toggleTask(taskId) {
+function toggleTask(taskId, toggleEl) {
+  const wasOn = toggleEl.classList.contains('on');
+  // 乐观更新：先切换开关视觉状态，页面无感、不强制刷新
+  toggleEl.classList.toggle('on');
+  toggleEl.title = wasOn ? '点击启用' : '点击禁用';
+  
   fetch(`/api/tasks/${taskId}/toggle`, { method: 'POST' })
     .then(r => r.json())
     .then(res => {
-      if (res.success) { loadTasks(); }
-      else showToast('❌ ' + (res.error || '操作失败'), 'error');
+      if (res.success) {
+        showToast(res.enabled ? '✅ 任务已启用' : '⏸️ 任务已禁用');
+        refreshTasksQuietly(); // 静默同步 next_run 等字段，不闪屏
+      } else {
+        toggleEl.classList.toggle('on'); // 回滚
+        toggleEl.title = wasOn ? '点击禁用' : '点击启用';
+        showToast('❌ ' + (res.error || '操作失败'), 'error');
+      }
+    })
+    .catch(() => {
+      toggleEl.classList.toggle('on'); // 回滚
+      toggleEl.title = wasOn ? '点击禁用' : '点击启用';
+      showToast('❌ 网络错误，操作未生效', 'error');
     });
 }
 
 // ─── 定时刷新 ────────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', () => {
   loadDashboard(); loadConfig(); loadTasks();
+  loadTodayPush(); // 面板"今日推送"卡片
   checkSetupNeeded(); // 检查是否需要初始化引导
   refreshPendingCount(); // 断点续评：显示待处理数量
   loadDevices(); // 加载设备列表
   setInterval(loadDashboard, 30000); // 30秒自动刷新面板
+  setInterval(loadTodayPush, 60000); // 覆盖定时任务推送后的卡片刷新
   // 检查是否有任务正在运行
   fetch('/api/progress').then(r=>r.json()).then(d => {
     if (d.running) { showProgress(true); startProgressPolling(); }
