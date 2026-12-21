@@ -169,7 +169,11 @@
     <section class="card today-push" id="today-push-card">
       <div class="card-head">
         <h3><svg class="ic"><use href="#i-signal"/></svg> 今日推送</h3>
-        <span id="today-push-meta" class="muted-text"></span>
+        <div class="today-push-head-right">
+          <span id="today-push-meta" class="muted-text"></span>
+          <select id="today-push-date" class="today-date-select" aria-label="选择推送日期"
+                  onchange="loadTodayPush()"></select>
+        </div>
       </div>
       <div id="today-push-body">
         <div class="empty-state">加载中...</div>
@@ -286,19 +290,19 @@
       </div>
     </div>
 
-    <div class="card" style="margin-bottom:16px;">
+    <div class="card task-preview-card">
       <div class="inline-actions">
-        <svg class="ic" style="color:var(--accent);"><use href="#i-calendar"/></svg>
+        <svg class="ic task-preview-icon"><use href="#i-calendar"/></svg>
         <span class="muted-text">下次执行时间预览：</span>
-        <span id="scheduler-status" style="font-size:12px;">加载中...</span>
+        <span id="scheduler-status" class="scheduler-status">加载中...</span>
       </div>
     </div>
 
-    <div class="card" id="task-running-banner" style="display:none;margin-bottom:16px;border-color:var(--green);">
-      <div class="card-head" style="margin-bottom:8px;">
+    <div class="card task-running-banner" id="task-running-banner">
+      <div class="card-head task-running-head">
         <h3><span id="trb-icon" class="chip">定时</span> <span id="trb-label">任务执行中</span></h3>
         <div class="inline-actions">
-          <span id="trb-status" style="font-size:12px;color:var(--green);">运行中</span>
+          <span id="trb-status" class="trb-status">运行中</span>
           <button class="btn btn-ghost btn-sm" id="trb-btn-pause" onclick="togglePauseTask()" title="挂起进程让出系统资源，可随时继续">
             <svg class="ic"><use href="#i-pause"/></svg> 暂停
           </button>
@@ -307,10 +311,10 @@
           </button>
         </div>
       </div>
-      <div class="progress-bar-bg"><div class="progress-bar-fill" id="trb-bar" style="width:0;"></div></div>
-      <div style="display:flex;justify-content:space-between;gap:8px;font-size:11px;color:var(--text-2);margin-top:4px;">
+      <div class="progress-bar-bg"><div class="progress-bar-fill" id="trb-bar"></div></div>
+      <div class="trb-foot">
         <span id="trb-info">-</span>
-        <span id="trb-percent" class="mono" style="color:var(--accent);">0%</span>
+        <span id="trb-percent" class="mono trb-percent">0%</span>
       </div>
     </div>
 
@@ -558,6 +562,9 @@
         <option value="score_asc">评分最低</option>
         <option value="date_desc">拍摄日期最新</option>
         <option value="date_asc">拍摄日期最早</option>
+      </select>
+      <select id="gallery-year" onchange="loadGallery()">
+        <option value="">全部年份</option>
       </select>
       <select id="gallery-scene" onchange="loadGallery()">
         <option value="">全部场景</option>

@@ -178,6 +178,19 @@ def get_index_count():
     except Exception:
         return 0
 
+def _subprocess_env():
+    """构造子进程环境变量。
+
+    Windows 的 C 运行时不识别 IANA 时区名（例如环境里带 TZ=Asia/Shanghai 时，
+    子进程会退化为 UTC，导致 push_history 时间比 WebUI 本地时间早 8 小时）。
+    Linux/Docker 下保留 TZ 原样生效；Windows 下交给系统本地时区。
+    """
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+    if sys.platform == "win32":
+        env.pop("TZ", None)
+    return env
+
+
 def run_command(cmd):
     """在 Memoir 目录执行命令，返回输出"""
     try:
@@ -188,7 +201,7 @@ def run_command(cmd):
             text=True,
             encoding="utf-8",
             timeout=600,
-            env={**os.environ, "PYTHONIOENCODING": "utf-8"}
+            env=_subprocess_env()
         )
         return {
             "success": result.returncode == 0,
@@ -1290,7 +1303,7 @@ def api_scored_photos():
     db_path = Path(cfg.get("paths", {}).get("score_db", ""))
     
     if not db_path.exists():
-        return jsonify({"photos": [], "total": 0, "scenes": []})
+        return jsonify({"photos": [], "total": 0, "scenes": [], "years": []})
     
     try:
         conn = sqlite3.connect(str(db_path))
@@ -1301,6 +1314,9 @@ def api_scored_photos():
         min_score = request.args.get("min_score", type=float)
         max_score = request.args.get("max_score", type=float)
         scene = request.args.get("scene", "")
+        year = request.args.get("year", "").strip()
+        if not re.match(r"^\d{4}$", year or ""):
+            year = ""
         search = request.args.get("search", "").strip()
         limit = min(request.args.get("limit", 50, type=int), 200)
         offset = request.args.get("offset", 0, type=int)
@@ -1317,6 +1333,9 @@ def api_scored_photos():
         if scene:
             where.append("vlm_scene = ?")
             params.append(scene)
+        if year:
+            where.append("substr(shoot_date, 1, 4) = ?")
+            params.append(year)
         if search:
             where.append("(file_name LIKE ? OR vlm_desc LIKE ? OR vlm_tags LIKE ?)")
             kw = f"%{search}%"
@@ -1351,9 +1370,17 @@ def api_scored_photos():
             scenes_raw = conn.execute(
                 "SELECT DISTINCT vlm_scene FROM photo_scores WHERE vlm_done = 1 AND vlm_scene IS NOT NULL AND vlm_scene != '' ORDER BY vlm_scene"
             ).fetchall()
+
+            # ── 可用拍摄年份列表（供前端年份筛选使用） ────────────
+            years_raw = conn.execute(
+                "SELECT DISTINCT substr(shoot_date, 1, 4) AS y FROM photo_scores "
+                "WHERE vlm_done = 1 AND shoot_date IS NOT NULL AND length(shoot_date) >= 4 "
+                "AND substr(shoot_date, 1, 4) GLOB '[0-9][0-9][0-9][0-9]' ORDER BY y DESC"
+            ).fetchall()
         finally:
             conn.close()
         scenes = [r[0] for r in scenes_raw]
+        years = [r[0] for r in years_raw]
         
         photos = []
         for r in rows:
@@ -1370,9 +1397,9 @@ def api_scored_photos():
                 "scored_at": r["scored_at"] or "",
             })
         
-        return jsonify({"photos": photos, "total": total, "scenes": scenes})
+        return jsonify({"photos": photos, "total": total, "scenes": scenes, "years": years})
     except Exception as e:
-        return jsonify({"photos": [], "total": 0, "scenes": [], "error": str(e)}), 500
+        return jsonify({"photos": [], "total": 0, "scenes": [], "years": [], "error": str(e)}), 500
 
 @app.route("/api/photo/thumb")
 def api_photo_thumb():
@@ -1437,10 +1464,11 @@ def api_photo_thumb():
 
 @app.route("/api/today-push")
 def api_today_push():
-    """今日推送的照片及其 AI 识别信息（供面板"今日推送"卡片展示）。
+    """指定日期（默认今日）推送的照片及其 AI 识别信息（供面板"今日推送"卡片展示）。
 
-    数据源：data/push_history.json（push.py 推送成功后写入），
+    数据源：data/push_history.json（push.py 推送后写入，含失败记录），
     再按相对路径/文件名反查 photo_scores 表补全评分、场景、描述、标签。
+    可选参数 date=YYYY-MM-DD 回看历史日期；响应附带可用日期列表 dates。
     """
     from config_module import normalize_path as _norm, to_relative as _to_rel
 
@@ -1449,16 +1477,35 @@ def api_today_push():
     db_path = Path(cfg.get("paths", {}).get("score_db", ""))
     today = datetime.now().strftime("%Y-%m-%d")
 
+    date_arg = (request.args.get("date") or "").strip()
+    if not date_arg:
+        target_date = today
+    elif re.match(r"^\d{4}-\d{2}-\d{2}$", date_arg):
+        target_date = date_arg
+    else:
+        return jsonify({"date": today, "today": today, "dates": [], "items": [],
+                        "error": "日期格式应为 YYYY-MM-DD"}), 400
+
     hist_file = Path(os.environ.get("DATA_DIR", SCRIPT_DIR / "data")) / "push_history.json"
     todays = []
+    dates = []
     if hist_file.exists():
         try:
             entries = json.loads(hist_file.read_text(encoding="utf-8"))
             if isinstance(entries, list):
                 todays = [e for e in entries
-                          if isinstance(e, dict) and str(e.get("ts", "")).startswith(today)]
+                          if isinstance(e, dict) and str(e.get("ts", "")).startswith(target_date)]
+                date_set = set()
+                for e in entries:
+                    if not isinstance(e, dict):
+                        continue
+                    ts = str(e.get("ts", ""))[:10]
+                    if re.match(r"^\d{4}-\d{2}-\d{2}$", ts):
+                        date_set.add(ts)
+                dates = sorted(date_set, reverse=True)[:30]
         except Exception as e:
-            return jsonify({"date": today, "items": [], "error": f"推送历史读取失败: {e}"}), 500
+            return jsonify({"date": target_date, "today": today, "dates": [], "items": [],
+                            "error": f"推送历史读取失败: {e}"}), 500
 
     # 反查评分库：相对路径索引 + 文件名兜底（与 push.py 的匹配策略一致）
     by_rel, by_name = {}, {}
@@ -1502,9 +1549,49 @@ def api_today_push():
             "highlights": ((row["vlm_highlights"] if row else "") or ""),
             "mode": str(e.get("mode", "") or ""),
             "batch_id": str(e.get("batch_id", "") or ""),
+            "rel_path": rel,
+            "success": bool(e.get("success", True)),
+            "error": str(e.get("error", "") or ""),
         })
 
-    return jsonify({"date": today, "items": items})
+    return jsonify({"date": target_date, "today": today, "dates": dates, "items": items})
+
+@app.route("/api/push/retry", methods=["POST"])
+def api_push_retry():
+    """重试一条失败的推送：把指定照片重新推送到指定设备（同步等待结果）"""
+    if _active_process_manager() is not None:
+        return jsonify({"success": False, "error": "有任务正在运行，请稍后再重试"}), 409
+
+    data = request.get_json(silent=True) or {}
+    device = str(data.get("device") or "").strip()
+    rel_path = str(data.get("rel_path") or "").strip()
+    if not device or not rel_path:
+        return jsonify({"success": False, "error": "缺少设备或照片路径"}), 400
+
+    cmd = [sys.executable, "push.py", "push-photo", "--device", device, "--rel-path", rel_path]
+    try:
+        result = subprocess.run(
+            cmd, cwd=str(SCRIPT_DIR), capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=90,
+            env=_subprocess_env(),
+        )
+    except subprocess.TimeoutExpired:
+        return jsonify({"success": False, "error": "重试超时，请查看日志"}), 504
+    except Exception as e:
+        return jsonify({"success": False, "error": f"重试失败: {e}"}), 500
+
+    if result.returncode == 0:
+        return jsonify({"success": True, "message": "已重新推送"})
+
+    tail = (result.stderr or result.stdout or "").strip().splitlines()
+    detail = tail[-1][-200:] if tail else ""
+    app.logger.error(f"推送重试失败: device={device} rel_path={rel_path} detail={detail}")
+    return jsonify({
+        "success": False,
+        "error": "重试失败，请查看日志",
+        "detail": detail,
+    })
+
 
 # ─── 健康检查 API ──────────────────────────────────────────────
 

@@ -437,11 +437,13 @@ def _push_history_file():
     return data_dir / "push_history.json"
 
 def record_push_history(rel_path, shoot_date="", device_name="", success=True,
-                        mode="single", batch_id=""):
+                        mode="single", batch_id="", error=""):
     """追加一条推送记录（原子写，仅保留最近 N 天）
 
     mode: single（单设备）/ same（多设备同图）/ distinct（多设备各不同图）
     batch_id: 同一次 push 命令启动产生的所有设备记录共享
+    success: False 表示推送失败（供 WebUI 今日推送展示失败并重试），失败记录不写入 shown
+    error: 失败原因（success=False 时展示在 WebUI）
     """
     try:
         history_file = _push_history_file()
@@ -465,6 +467,7 @@ def record_push_history(rel_path, shoot_date="", device_name="", success=True,
             "success": bool(success),
             "mode": mode or "single",
             "batch_id": batch_id or "",
+            "error": "" if success else (error or "推送失败"),
         })
 
         cutoff = (datetime.now() - timedelta(days=PUSH_HISTORY_KEEP_DAYS)).isoformat()
@@ -877,7 +880,9 @@ def push_multi_device(targets, mode, batch_id):
                                     mode="same", batch_id=batch_id)
             else:
                 overall_ok = False
-                log.error(f"设备 '{name}' 推送失败，不记录推送历史")
+                record_push_history(rel_path, shoot_date, name, False,
+                                    mode="same", batch_id=batch_id, error="推送失败")
+                log.error(f"设备 '{name}' 推送失败，已记录失败状态（不标记为已展示）")
             results.append({
                 "device": name,
                 "success": ok,
@@ -914,7 +919,9 @@ def push_multi_device(targets, mode, batch_id):
                                     mode="distinct", batch_id=batch_id)
             else:
                 overall_ok = False
-                log.error(f"设备 '{name}' 推送失败，不记录推送历史")
+                record_push_history(rel_path, shoot_date, name, False,
+                                    mode="distinct", batch_id=batch_id, error="推送失败")
+                log.error(f"设备 '{name}' 推送失败，已记录失败状态（不标记为已展示）")
             results.append({
                 "device": name,
                 "success": ok,
@@ -924,6 +931,79 @@ def push_multi_device(targets, mode, batch_id):
 
     _log_push_summary(mode, batch_id, results)
     return overall_ok
+
+def _find_shoot_date_for_rel(rel_path):
+    """按相对路径从索引文件反查拍摄日期（重试推送水印用），找不到返回空串"""
+    try:
+        target = _normalize_path(rel_path)
+        with open(INDEX_FILE, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line or "|" not in line:
+                    continue
+                shoot_date, raw_path = line.split("|", 1)
+                file_path = _normalize_path(_convert_host_path(raw_path.strip()))
+                if not os.path.isabs(file_path):
+                    file_path = _normalize_path(os.path.join(PHOTO_DIR, file_path))
+                if _normalize_path(_to_relative(file_path, PHOTO_DIR)) == target:
+                    return shoot_date.strip()
+    except Exception as e:
+        log.debug(f"索引查找拍摄日期失败: {e}")
+    return ""
+
+
+def push_specific_photo(rel_path, device_name):
+    """把指定照片重推到指定设备（今日推送失败记录的重试入口）。
+
+    成功：写入 shown 记录并记一条成功历史（新批次）；
+    失败：记一条 success=False 历史（供前端继续重试），不标记为已展示。
+    """
+    batch_id = f"{datetime.now().strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:10]}"
+    targets, err = resolve_target_devices(device_name, select_all=False)
+    if err:
+        log.error(err)
+        return False
+    device_cfg = targets[0]
+    name = device_cfg.get("name", "")
+
+    rel = _normalize_path(str(rel_path or "").strip()).lstrip("/")
+    if not rel:
+        log.error("重试推送失败：缺少照片相对路径")
+        return False
+
+    abs_path = _normalize_path(os.path.join(PHOTO_DIR, rel))
+    try:
+        photo_root = os.path.realpath(PHOTO_DIR)
+        real_path = os.path.realpath(abs_path)
+        if os.path.commonpath([photo_root, real_path]) != photo_root:
+            log.error(f"重试推送失败：照片不在照片目录内: {rel}")
+            return False
+    except Exception:
+        log.error(f"重试推送失败：无法校验照片路径: {rel}")
+        return False
+
+    if not os.path.isfile(real_path):
+        log.error(f"重试推送失败：照片文件不存在: {abs_path}")
+        return False
+
+    shoot_date = _find_shoot_date_for_rel(rel)
+    log.info(f"重试推送: {rel} -> {name}（批次 {batch_id}）")
+    if not process_image(real_path, OUTPUT_FILE, shoot_date):
+        record_push_history(rel, shoot_date, name, False, mode="single",
+                            batch_id=batch_id, error="图片处理失败")
+        return False
+
+    ok = push_to_device(OUTPUT_FILE, device_cfg)
+    if ok:
+        mark_photo_shown(rel)
+        record_push_history(rel, shoot_date, name, True, mode="single", batch_id=batch_id)
+        log.info(f"重试推送成功: {rel} -> {name}")
+    else:
+        record_push_history(rel, shoot_date, name, False, mode="single",
+                            batch_id=batch_id, error="推送失败")
+        log.error(f"重试推送失败: {rel} -> {name}")
+    return ok
+
 
 # ─── CLI 入口 ────────────────────────────────────────────────────
 def main():
@@ -937,6 +1017,11 @@ def main():
     target_group.add_argument("--all", action="store_true",
                               help="推送到全部已配置设备（按多设备推送方式分发；不指定 --device 时默认如此）")
     
+    # 重试推送指定照片到指定设备（供 WebUI 失败重试）
+    ph = sub.add_parser("push-photo", help="重推指定照片到指定设备（失败重试）")
+    ph.add_argument("--device", required=True, help="设备名称或 MAC")
+    ph.add_argument("--rel-path", required=True, help="照片相对路径（推送历史中的 rel_path）")
+
     # 仅选片（不推送）
     sub.add_parser("select", help="仅选片（不推送）")
     
@@ -948,7 +1033,11 @@ def main():
     if not args.command:
         parser.print_help()
         return
-    
+
+    if args.command == "push-photo":
+        ok = push_specific_photo(args.rel_path, args.device)
+        sys.exit(0 if ok else 1)
+
     if args.command == "push":
         batch_id = f"{datetime.now().strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:10]}"
 
@@ -973,16 +1062,20 @@ def main():
             sys.exit(1)
         device_cfg = targets[0]
 
-        result = get_history_image()
+        # 单台设备同样先选片但不立即写 shown，推送成功后再标记已展示
+        result = get_history_image(mark_shown=False)
         if result:
             output_file, photo_rel, photo_date = result
             log.info(f"选片成功: {output_file}")
             # 推送
             if push_to_device(output_file, device_cfg):
+                mark_photo_shown(photo_rel)
                 record_push_history(photo_rel, photo_date, device_cfg.get("name", ""),
                                     True, mode="single", batch_id=batch_id)
             else:
-                log.error("推送失败，不记录推送历史")
+                record_push_history(photo_rel, photo_date, device_cfg.get("name", ""),
+                                    False, mode="single", batch_id=batch_id, error="推送失败")
+                log.error("推送失败，已记录失败状态（不标记为已展示）")
                 sys.exit(1)
         else:
             log.error("选片失败")

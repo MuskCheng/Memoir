@@ -84,6 +84,15 @@ function escapeHtml(str) {
   return div.innerHTML;
 }
 
+function escapeAttr(str) {
+  return String(str == null ? '' : str)
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
 /* ---------- scene labels (display only) ---------- */
 
 var SCENE_LABELS = {
@@ -947,18 +956,46 @@ function todayInfoHtml(item, includeDevice, deviceItems) {
     (meta.length ? '<div class="today-meta">' + meta.join(' · ') + '</div>' : '');
 
   if (deviceItems && deviceItems.length) {
-    var names = [];
+    var devices = [];
     deviceItems.forEach(function (it) {
-      if (it.device && names.indexOf(it.device) === -1) names.push(it.device);
+      if (!it.device) return;
+      var entry = null;
+      devices.forEach(function (d) { if (d.name === it.device) entry = d; });
+      if (!entry) {
+        entry = { name: it.device, failed: it.success === false, relPath: it.rel_path || '' };
+        devices.push(entry);
+      }
+      if (it.success === false) {
+        entry.failed = true;
+        entry.relPath = it.rel_path || entry.relPath;
+      }
     });
-    if (names.length) {
+    if (devices.length) {
       html += '<div class="today-device-badges">' +
         '<span class="today-device-label">推送设备</span>' +
-        names.map(function (n) {
-          return '<span class="today-device-badge">' + escapeHtml(n) + '</span>';
+        devices.map(function (d) {
+          return '<span class="today-device-badge' + (d.failed ? ' is-failed' : '') + '">' +
+            escapeHtml(d.name) + (d.failed ? ' · 失败' : '') + '</span>';
         }).join('') +
       '</div>';
+      var failedDevices = devices.filter(function (d) { return d.failed; });
+      if (failedDevices.length) {
+        html += '<div class="today-fail-row">' + failedDevices.map(function (d) {
+          return '<button type="button" class="btn btn-ghost btn-sm today-retry-btn" data-device="' +
+            escapeAttr(d.name) + '" data-rel="' + escapeAttr(d.relPath) +
+            '" onclick="retryPushFromBtn(this)">重试 ' + escapeHtml(d.name) + '</button>';
+        }).join('') + '</div>';
+      }
     }
+  } else if (item.success === false) {
+    html += '<div class="today-fail-row">' +
+      '<span class="today-fail-tag">' + escapeHtml(item.error || '推送失败') + '</span>' +
+      (item.device
+        ? '<button type="button" class="btn btn-ghost btn-sm today-retry-btn" data-device="' +
+          escapeAttr(item.device) + '" data-rel="' + escapeAttr(item.rel_path || '') +
+          '" onclick="retryPushFromBtn(this)">重试</button>'
+        : '') +
+    '</div>';
   }
 
   html +=
@@ -1041,16 +1078,45 @@ function renderTodayGroup(group) {
     '</div></div>';
 }
 
+function renderTodayDateOptions(dates, current, today) {
+  var sel = document.getElementById('today-push-date');
+  if (!sel) return;
+  var list = (dates || []).slice();
+  if (today && list.indexOf(today) === -1) list.unshift(today);
+  if (current && list.indexOf(current) === -1) list.unshift(current);
+  var key = list.join(',');
+  if (sel.getAttribute('data-dates') !== key || !sel.options.length) {
+    sel.innerHTML = '';
+    list.forEach(function (d) {
+      var opt = document.createElement('option');
+      opt.value = d;
+      opt.textContent = d === today ? '今天' : d;
+      sel.appendChild(opt);
+    });
+    sel.setAttribute('data-dates', key);
+  }
+  sel.style.display = list.length > 1 ? '' : 'none';
+  if (current) sel.value = current;
+}
+
 function loadTodayPush() {
   var body = document.getElementById('today-push-body');
   if (!body) return;
-  fetch('/api/today-push')
+  var dateSel = document.getElementById('today-push-date');
+  var selected = dateSel ? dateSel.value : '';
+  var url = '/api/today-push' + (selected ? '?date=' + encodeURIComponent(selected) : '');
+  fetch(url)
     .then(function (r) { return r.json(); })
     .then(function (data) {
+      var currentDate = data.date || '';
+      var today = data.today || '';
+      renderTodayDateOptions(data.dates || [], currentDate, today);
       var items = data.items || [];
       if (!items.length) {
         document.getElementById('today-push-meta').textContent = '';
-        body.innerHTML = '<div class="empty-state">今日尚未推送</div>';
+        var isEmptyToday = !today || currentDate === today;
+        body.innerHTML = '<div class="empty-state">' +
+          (isEmptyToday ? '今日尚未推送' : '该日期没有推送记录') + '</div>';
         return;
       }
 
@@ -1060,7 +1126,8 @@ function loadTodayPush() {
       latest.items.forEach(function (it) {
         if (it.device && latestDevices.indexOf(it.device) === -1) latestDevices.push(it.device);
       });
-      var metaParts = ['今日共 ' + items.length + ' 次推送'];
+      var isToday = !today || currentDate === today;
+      var metaParts = [(isToday ? '今日共 ' : currentDate + ' 共 ') + items.length + ' 次推送'];
       if (latestDevices.length > 1) metaParts.push('最近 ' + latestDevices.length + ' 台设备');
       document.getElementById('today-push-meta').textContent = metaParts.join(' · ');
       // 只展示最近一次推送结果：相同照片一张，不同照片按设备多张
@@ -1073,10 +1140,48 @@ function loadTodayPush() {
     });
 }
 
+function retryPushFromBtn(btn) {
+  var device = btn.getAttribute('data-device') || '';
+  var relPath = btn.getAttribute('data-rel') || '';
+  if (!device || !relPath) {
+    showToast('缺少设备或照片信息，无法重试', 'error');
+    return;
+  }
+  var original = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '重试中…';
+  fetch('/api/push/retry', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ device: device, rel_path: relPath })
+  })
+    .then(function (r) {
+      return r.json().catch(function () { return { success: false, error: 'HTTP ' + r.status }; });
+    })
+    .then(function (data) {
+      if (data.success) {
+        showToast(data.message || '已重新推送');
+        loadTodayPush();
+        loadDashboard();
+      } else {
+        showToast(data.error || data.message || '重试失败', 'error');
+        btn.disabled = false;
+        btn.textContent = original;
+        loadTodayPush();
+      }
+    })
+    .catch(function (e) {
+      showToast('重试失败：' + e.message, 'error');
+      btn.disabled = false;
+      btn.textContent = original;
+    });
+}
+
 /* ---------- gallery ---------- */
 
 var galleryOffset = 0;
 var GALLERY_LIMIT = 50;
+var galleryReqSeq = 0;
 
 function loadGallery() {
   galleryOffset = 0;
@@ -1093,13 +1198,17 @@ function loadGalleryMore() {
 }
 
 function _fetchGallery() {
+  var reqSeq = ++galleryReqSeq;
   var sort = document.getElementById('gallery-sort').value;
   var scene = document.getElementById('gallery-scene').value;
+  var yearSel = document.getElementById('gallery-year');
+  var year = yearSel ? yearSel.value : '';
   var minScore = document.getElementById('gallery-min-score').value;
   var search = document.getElementById('gallery-search').value.trim();
 
   var url = '/api/scored-photos?sort=' + sort + '&limit=' + GALLERY_LIMIT + '&offset=' + galleryOffset;
   if (scene) url += '&scene=' + encodeURIComponent(scene);
+  if (year) url += '&year=' + encodeURIComponent(year);
   if (minScore) url += '&min_score=' + minScore;
   if (search) url += '&search=' + encodeURIComponent(search);
 
@@ -1109,6 +1218,8 @@ function _fetchGallery() {
   fetch(url)
     .then(function (r) { return r.json(); })
     .then(function (data) {
+      // 筛选/排序连续切换时丢弃过期响应，避免旧结果覆盖新结果
+      if (reqSeq !== galleryReqSeq) return;
       if (galleryOffset === 0) {
         grid.innerHTML = '';
         var sceneSel = document.getElementById('gallery-scene');
@@ -1118,6 +1229,15 @@ function _fetchGallery() {
             opt.value = s;
             opt.textContent = sceneLabel(s);
             sceneSel.appendChild(opt);
+          });
+        }
+        var yearSel = document.getElementById('gallery-year');
+        if (yearSel && yearSel.options.length === 1 && data.years && data.years.length) {
+          data.years.forEach(function (y) {
+            var opt = document.createElement('option');
+            opt.value = y;
+            opt.textContent = y + ' 年';
+            yearSel.appendChild(opt);
           });
         }
         document.getElementById('gallery-total').textContent =
@@ -1176,6 +1296,7 @@ function _fetchGallery() {
       moreBtn.style.display = (galleryOffset < data.total) ? 'block' : 'none';
     })
     .catch(function (e) {
+      if (reqSeq !== galleryReqSeq) return;
       grid.innerHTML = '<div class="empty-state result-error" style="grid-column:1/-1;">' +
         '加载失败: ' + escapeHtml(e.message) + '</div>';
     });
