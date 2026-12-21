@@ -1,493 +1,24 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="light">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Memoir 管理后台</title>
-<style>
-/* ════════════════════════════════════════════════════════════
-   MEMOIR // NEON OS — 赛博朋克主题
-   深空底色 · 霓虹青/品红点缀 · HUD 切角 · 扫描线
-   ════════════════════════════════════════════════════════════ */
-:root {
-  --bg: #060a13;
-  --card: #0c1322;
-  --border: #1b2b4a;
-  --text: #d6e4ff;
-  --muted: #64789e;
-  --accent: #00e5ff;
-  --green: #00ff9d;
-  --red: #ff2a6d;
-  --yellow: #ffc857;
-  --font-tech: "Cascadia Code", "Consolas", "JetBrains Mono", monospace;
-  color-scheme: dark;
-}
-* { margin: 0; padding: 0; box-sizing: border-box; }
-select { background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 3px; }
-select option { background: var(--card); color: var(--text); }
-body {
-  font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, "Microsoft YaHei UI", Roboto, sans-serif;
-  color: var(--text);
-  min-height: 100vh;
-  background:
-    radial-gradient(ellipse 900px 500px at 15% -5%, rgba(0,229,255,.07), transparent 60%),
-    radial-gradient(ellipse 900px 600px at 90% 105%, rgba(255,42,109,.05), transparent 60%),
-    linear-gradient(rgba(0,229,255,.028) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(0,229,255,.028) 1px, transparent 1px),
-    var(--bg);
-  background-size: auto, auto, 42px 42px, 42px 42px, auto;
-  background-attachment: fixed;
-}
-/* 全局扫描线（极淡） */
-body::after {
-  content: ''; position: fixed; inset: 0; pointer-events: none; z-index: 9999;
-  background: repeating-linear-gradient(0deg, rgba(214,228,255,.016) 0 1px, transparent 1px 3px);
-}
-
-.layout { display: flex; min-height: 100vh; }
-
-/* ─── 侧边栏 ─────────────────────────────────────────────── */
-.sidebar {
-  width: 220px; flex-shrink: 0;
-  background: linear-gradient(180deg, rgba(10,17,32,.92), rgba(6,10,19,.95));
-  border-right: 1px solid var(--border);
-  padding: 20px 0;
-  box-shadow: inset -24px 0 48px -32px rgba(0,229,255,.12);
-}
-.logo { padding: 0 20px 22px; border-bottom: 1px solid var(--border); margin-bottom: 12px; position: relative; }
-.logo::after {
-  content: ''; position: absolute; left: 20px; bottom: -1px; width: 64px; height: 2px;
-  background: linear-gradient(90deg, var(--accent), transparent);
-  box-shadow: 0 0 8px rgba(0,229,255,.6);
-}
-.logo h1 {
-  font-family: var(--font-tech); font-size: 17px; font-weight: 700; letter-spacing: 2px;
-  color: #fff; text-shadow: 0 0 14px rgba(0,229,255,.65), 0 0 40px rgba(0,229,255,.25);
-}
-.logo p { font-size: 10px; color: var(--muted); margin-top: 4px; letter-spacing: 1.5px; text-transform: uppercase; }
-.nav-item {
-  display: flex; align-items: center; gap: 10px;
-  padding: 11px 20px; cursor: pointer;
-  color: var(--muted); font-size: 13.5px; letter-spacing: .5px;
-  transition: all .2s; border-left: 2px solid transparent;
-}
-.nav-item:hover { background: rgba(0,229,255,.05); color: var(--text); }
-.nav-item.active {
-  background: linear-gradient(90deg, rgba(0,229,255,.12), rgba(0,229,255,.02));
-  color: var(--accent); border-left-color: var(--accent);
-  text-shadow: 0 0 12px rgba(0,229,255,.5);
-}
-
-/* ─── 主内容 ─────────────────────────────────────────────── */
-.main { flex: 1; padding: 26px 34px; overflow-y: auto; }
-.page { display: none; }
-.page.active { display: block; animation: pageIn .25s ease; }
-@keyframes pageIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
-.header { margin-bottom: 24px; }
-.header h2 {
-  font-size: 20px; font-weight: 600; letter-spacing: 1px; position: relative; padding-bottom: 10px;
-}
-.header h2::after {
-  content: ''; position: absolute; left: 0; bottom: 0; width: 58px; height: 2px;
-  background: linear-gradient(90deg, var(--accent), transparent);
-  box-shadow: 0 0 10px rgba(0,229,255,.55);
-}
-.header p { font-size: 12.5px; color: var(--muted); margin-top: 8px; }
-
-/* ─── 卡片网格 ───────────────────────────────────────────── */
-.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-bottom: 24px; }
-.card {
-  background: linear-gradient(165deg, rgba(19,30,54,.75), rgba(9,14,26,.92));
-  border: 1px solid var(--border);
-  border-radius: 4px; padding: 16px;
-  position: relative; transition: border-color .25s, box-shadow .25s, transform .25s;
-}
-.card::before {
-  content: ''; position: absolute; top: 0; left: 0; right: 0; height: 1px;
-  background: linear-gradient(90deg, transparent, rgba(0,229,255,.35), transparent);
-}
-.card:hover {
-  border-color: rgba(0,229,255,.45);
-  box-shadow: 0 0 0 1px rgba(0,229,255,.12), 0 8px 28px rgba(0,0,0,.5), 0 0 24px rgba(0,229,255,.08);
-  transform: translateY(-2px);
-}
-.card .label {
-  font-family: var(--font-tech);
-  font-size: 10px; color: var(--muted); text-transform: uppercase;
-  letter-spacing: 1.5px;
-}
-.card .value {
-  font-family: var(--font-tech);
-  font-size: 28px; font-weight: 700; margin-top: 6px;
-  text-shadow: 0 0 18px rgba(0,229,255,.28);
-}
-.card .sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
-
-/* ─── 表单 ───────────────────────────────────────────────── */
-.form-group { margin-bottom: 16px; }
-.form-group label { display: block; font-size: 11px; color: var(--muted); margin-bottom: 5px; letter-spacing: 1px; text-transform: uppercase; font-family: var(--font-tech); }
-.form-group input, .form-group select {
-  width: 100%; padding: 8px 12px;
-  background: rgba(4,7,14,.8); border: 1px solid var(--border);
-  border-radius: 3px; color: var(--text); font-size: 14px;
-  outline: none; transition: border-color .2s, box-shadow .2s;
-}
-.form-group input:focus, .form-group select:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px rgba(0,229,255,.25), 0 0 16px rgba(0,229,255,.12);
-}
-.form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-.hint { font-size: 11px; color: var(--muted); margin-top: 6px; line-height: 1.6; }
-.hint code, .pull-text code { background: rgba(255,255,255,.07); padding: 1px 6px; border-radius: 6px; font-size: 11px; }
-
-/* ─── 配置页：圆角矩形风格（输入框/卡片/按钮统一） ────────── */
-#page-config .card { border-radius: 16px; }
-#page-config .form-group input,
-#page-config .form-group select,
-#page-config .form-group textarea { border-radius: 10px; padding: 10px 14px; }
-#page-config .btn { border-radius: 10px; }
-
-/* ─── 模型拉取区（推荐模型 + 自定义模型） ─────────────────── */
-.model-list { display: flex; flex-direction: column; gap: 10px; }
-.model-item {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  background: rgba(4,7,14,.55); border: 1px solid var(--border);
-  border-radius: 12px; padding: 10px 14px;
-  transition: border-color .2s, box-shadow .2s;
-}
-.model-item:hover { border-color: rgba(0,229,255,.35); box-shadow: 0 0 14px rgba(0,229,255,.07); }
-.model-item .mi-name { font-size: 13px; font-weight: 600; }
-.model-item .mi-desc { font-size: 11px; color: var(--muted); margin-top: 2px; }
-.model-item .mi-act { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
-.mi-badge {
-  display: inline-block; font-size: 10px; padding: 1px 6px; border-radius: 6px;
-  background: rgba(0,229,255,.12); color: var(--accent);
-  border: 1px solid rgba(0,229,255,.3); margin-left: 6px; vertical-align: 1px;
-}
-.mi-state { font-size: 11px; color: var(--muted); white-space: nowrap; }
-.mi-state.ok { color: var(--green); }
-.mi-state.cur { color: var(--accent); }
-
-/* ─── 拉取进度条 ─────────────────────────────────────────── */
-.pull-bar {
-  height: 8px; border-radius: 999px; background: rgba(255,255,255,.06);
-  border: 1px solid var(--border); overflow: hidden;
-}
-.pull-bar-fill {
-  height: 100%; width: 0%; border-radius: 999px;
-  background: linear-gradient(90deg, #0090c9, #00e5ff);
-  transition: width .4s ease;
-}
-.pull-text { font-size: 11px; color: var(--muted); margin-top: 6px; word-break: break-all; }
-.pull-text.err { color: var(--red); }
-
-/* ─── 按钮 ───────────────────────────────────────────────── */
-.btn {
-  display: inline-flex; align-items: center; gap: 6px;
-  padding: 8px 16px; border-radius: 3px; border: none;
-  font-size: 13px; font-weight: 500; cursor: pointer;
-  letter-spacing: .5px;
-  transition: all .2s;
-}
-.btn-primary { background: linear-gradient(135deg, #00e5ff, #0090c9); color: #03181f; font-weight: 600; }
-.btn-primary:hover { filter: brightness(1.12); box-shadow: 0 0 18px rgba(0,229,255,.4); }
-.btn-green { background: linear-gradient(135deg, #00ff9d, #00b368); color: #032015; font-weight: 600; }
-.btn-green:hover { filter: brightness(1.12); box-shadow: 0 0 18px rgba(0,255,157,.35); }
-.btn-ghost { background: rgba(0,229,255,.03); border: 1px solid var(--border); color: var(--text); }
-.btn-ghost:hover { border-color: var(--accent); color: var(--accent); box-shadow: inset 0 0 14px rgba(0,229,255,.08); }
-.btn-danger { background: linear-gradient(135deg, #ff2a6d, #c11653); color: #fff; }
-.btn-danger:hover { filter: brightness(1.12); box-shadow: 0 0 18px rgba(255,42,109,.4); }
-.btn-sm { padding: 4px 10px; font-size: 11px; }
-.btn:disabled { opacity: .45; cursor: not-allowed; }
-.btn:not(:disabled):hover { transform: translateY(-1px); }
-.btn:not(:disabled):active { transform: translateY(0); filter: brightness(.96); }
-
-/* ─── 快捷操作（面板顶部） ───────────────────────────────── */
-.quick-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 24px; }
-.quick-card {
-  display: flex; align-items: center; gap: 14px;
-  background: linear-gradient(160deg, rgba(19,30,54,.8), rgba(8,12,24,.94));
-  border: 1px solid var(--border); border-radius: 4px;
-  padding: 16px 18px; position: relative;
-  transition: transform .2s ease, border-color .2s ease, box-shadow .2s ease;
-}
-.quick-card::before, .quick-card::after {
-  content: ''; position: absolute; width: 16px; height: 16px; pointer-events: none;
-  transition: all .2s;
-}
-.quick-card::before { top: -1px; left: -1px; border-top: 2px solid; border-left: 2px solid; }
-.quick-card::after { bottom: -1px; right: -1px; border-bottom: 2px solid; border-right: 2px solid; }
-.is-green::before, .is-green::after { border-color: var(--green); opacity: .75; }
-.is-blue::before, .is-blue::after { border-color: var(--accent); opacity: .75; }
-.quick-card:hover { transform: translateY(-2px); }
-.quick-card.is-green:hover { border-color: rgba(0,255,157,.5); box-shadow: 0 10px 30px rgba(0,0,0,.5), 0 0 22px rgba(0,255,157,.1); }
-.quick-card.is-green:hover::before, .quick-card.is-green:hover::after { opacity: 1; box-shadow: 0 0 10px rgba(0,255,157,.4); }
-.quick-card.is-blue:hover { border-color: rgba(0,229,255,.5); box-shadow: 0 10px 30px rgba(0,0,0,.5), 0 0 22px rgba(0,229,255,.1); }
-.quick-card.is-blue:hover::before, .quick-card.is-blue:hover::after { opacity: 1; box-shadow: 0 0 10px rgba(0,229,255,.4); }
-.quick-icon {
-  width: 46px; height: 46px; border-radius: 4px; flex-shrink: 0;
-  display: flex; align-items: center; justify-content: center; font-size: 22px;
-}
-.is-green .quick-icon { background: rgba(0,255,157,.09); box-shadow: inset 0 0 0 1px rgba(0,255,157,.3), 0 0 16px rgba(0,255,157,.12); }
-.is-blue .quick-icon { background: rgba(0,229,255,.09); box-shadow: inset 0 0 0 1px rgba(0,229,255,.3), 0 0 16px rgba(0,229,255,.12); }
-.quick-info { flex: 1; min-width: 0; }
-.quick-info h4 { font-size: 14px; font-weight: 600; letter-spacing: .5px; }
-.quick-info p { font-size: 11px; color: var(--muted); margin-top: 3px; }
-.quick-controls { display: flex; gap: 8px; align-items: center; }
-.device-select {
-  padding: 8px 10px; font-size: 12px; max-width: 150px;
-  background: rgba(4,7,14,.8); border: 1px solid var(--border);
-  border-radius: 3px; color: var(--text); outline: none;
-  transition: border-color .2s, box-shadow .2s;
-}
-.device-select:focus { border-color: var(--accent); box-shadow: 0 0 12px rgba(0,229,255,.15); }
-
-/* ─── 主推按钮（切角 + 霓虹） ────────────────────────────── */
-.btn-hero {
-  padding: 10px 22px; font-size: 13px; font-weight: 700;
-  border-radius: 0; letter-spacing: 1.5px;
-  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
-}
-.btn-hero-green { background: linear-gradient(135deg, #00ff9d, #00925c); color: #02180e; }
-.btn-hero-blue { background: linear-gradient(135deg, #00e5ff, #0077b6); color: #021a20; }
-.btn-hero:hover { filter: brightness(1.12); }
-.btn-hero-green:hover { box-shadow: 0 0 22px rgba(0,255,157,.45); }
-.btn-hero-blue:hover { box-shadow: 0 0 22px rgba(0,229,255,.45); }
-.btn-hero:active { filter: brightness(.95); }
-
-/* ─── 日志 ───────────────────────────────────────────────── */
-.log-container {
-  background: #030509; border: 1px solid var(--border);
-  border-radius: 10px; padding: 12px;
-  font-family: var(--font-tech);
-  font-size: 12px; line-height: 1.65;
-  width: 100%; box-sizing: border-box;
-  min-height: 320px;
-  max-height: calc(100vh - 210px); overflow-y: auto; color: #8fb0c4;
-  box-shadow: inset 0 0 32px rgba(0,0,0,.6);
-}
-.log-line { white-space: pre-wrap; word-break: break-all; }
-
-/* ─── 操作按钮组 ─────────────────────────────────────────── */
-.action-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
-.action-card {
-  background: linear-gradient(165deg, rgba(19,30,54,.7), rgba(9,14,26,.92));
-  border: 1px solid var(--border);
-  border-radius: 4px; padding: 14px; display: flex;
-  justify-content: space-between; align-items: center;
-  transition: border-color .2s, box-shadow .2s;
-}
-.action-card:hover { border-color: rgba(0,229,255,.4); box-shadow: 0 4px 20px rgba(0,0,0,.45), 0 0 16px rgba(0,229,255,.06); }
-.action-card .info h4 { font-size: 13px; letter-spacing: .5px; }
-.action-card .info p { font-size: 11px; color: var(--muted); margin-top: 2px; }
-/* 描述再长也只换行，不挤扁右侧按钮 */
-.action-card .info { min-width: 0; }
-.action-card .btn { flex-shrink: 0; white-space: nowrap; }
-
-/* ─── 定时任务 ───────────────────────────────────────────── */
-.task-list { display: flex; flex-direction: column; gap: 8px; }
-.task-item {
-  background: linear-gradient(165deg, rgba(19,30,54,.7), rgba(9,14,26,.92));
-  border: 1px solid var(--border);
-  border-radius: 4px; padding: 12px 16px;
-  display: flex; align-items: center; gap: 12px;
-  transition: border-color .2s, box-shadow .2s;
-}
-.task-item:hover { border-color: rgba(0,229,255,.4); box-shadow: 0 4px 20px rgba(0,0,0,.45); }
-.task-item .icon { font-size: 20px; width: 36px; text-align: center; }
-.task-item .info { flex: 1; }
-.task-item .info h4 { font-size: 13px; font-weight: 600; }
-.task-item .info p { font-size: 11px; color: var(--muted); margin-top: 2px; }
-.task-item .info .schedule-badge {
-  display: inline-block; font-family: var(--font-tech);
-  font-size: 10px; letter-spacing: .5px;
-  background: rgba(0,229,255,.1); color: var(--accent);
-  border: 1px solid rgba(0,229,255,.25);
-  padding: 1px 7px; border-radius: 2px; margin-top: 4px;
-  text-shadow: 0 0 8px rgba(0,229,255,.4);
-}
-.task-item .actions { display: flex; gap: 6px; align-items: center; }
-.task-empty { text-align: center; padding: 40px; color: var(--muted); font-size: 13px; }
-
-/* ─── 开关 ───────────────────────────────────────────────── */
-.toggle {
-  width: 36px; height: 20px; border-radius: 2px;
-  background: var(--border); cursor: pointer; position: relative;
-  transition: background .2s; border: none; flex-shrink: 0;
-}
-.toggle.on { background: rgba(0,255,157,.25); box-shadow: 0 0 10px rgba(0,255,157,.25), inset 0 0 0 1px rgba(0,255,157,.5); }
-.toggle::after {
-  content: ''; position: absolute; top: 2px; left: 2px;
-  width: 16px; height: 16px; border-radius: 1px;
-  background: #8ea4c8; transition: transform .2s, background .2s;
-}
-.toggle.on::after { transform: translateX(16px); background: var(--green); box-shadow: 0 0 8px rgba(0,255,157,.7); }
-
-/* ─── 模态框 ─────────────────────────────────────────────── */
-.modal-overlay {
-  position: fixed; inset: 0; background: rgba(2,4,10,.72);
-  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
-  z-index: 50; display: none; align-items: center; justify-content: center;
-}
-.modal-overlay.show { display: flex; }
-.modal {
-  background: linear-gradient(165deg, #101a30, #0a101f);
-  border: 1px solid rgba(0,229,255,.3);
-  border-radius: 4px; padding: 24px; width: 90%; max-width: 520px;
-  max-height: 90vh; overflow-y: auto;
-  box-shadow: 0 24px 64px rgba(0,0,0,.7), 0 0 40px rgba(0,229,255,.08);
-  position: relative;
-}
-.modal::before {
-  content: ''; position: absolute; top: 0; left: 0; right: 0; height: 2px;
-  background: linear-gradient(90deg, var(--accent), rgba(255,42,109,.6), transparent);
-  box-shadow: 0 0 12px rgba(0,229,255,.5);
-}
-.modal h3 { font-size: 16px; margin-bottom: 16px; letter-spacing: 1px; }
-.modal .form-group { margin-bottom: 12px; }
-.modal .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.modal .btn-bar { display: flex; gap: 8px; justify-content: flex-end; margin-top: 20px; }
-
-/* ─── 实时进度 ───────────────────────────────────────────── */
-.progress-section { margin-bottom: 24px; }
-.progress-bar-bg { height: 8px; background: rgba(27,43,74,.6); border-radius: 2px; overflow: hidden; margin: 8px 0; }
-.progress-bar-fill {
-  height: 100%; border-radius: 2px; width: 0%;
-  background: linear-gradient(90deg, var(--accent), var(--green));
-  box-shadow: 0 0 14px rgba(0,229,255,.55);
-  position: relative; overflow: hidden;
-  transition: width .5s ease;
-}
-.progress-bar-fill::after {
-  content: ''; position: absolute; inset: 0;
-  background: linear-gradient(90deg, transparent, rgba(255,255,255,.4), transparent);
-  animation: shine 1.6s linear infinite;
-}
-@keyframes shine { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
-.progress-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 12px; margin-top: 12px; }
-.progress-stat { text-align: center; }
-.progress-stat .num { font-family: var(--font-tech); font-size: 18px; font-weight: 700; text-shadow: 0 0 12px rgba(0,229,255,.3); }
-.progress-stat .lbl { font-size: 10px; color: var(--muted); margin-top: 2px; letter-spacing: 1px; }
-.progress-log {
-  max-height: 200px; overflow-y: auto;
-  font-family: var(--font-tech); font-size: 11px; color: var(--muted);
-  margin-top: 8px; background: #030509; border: 1px solid var(--border);
-  border-radius: 3px; padding: 8px; display: none;
-}
-
-/* ─── 模型选择 ───────────────────────────────────────────── */
-.model-tag {
-  display: inline-block; padding: 2px 8px;
-  background: rgba(0,229,255,.08); color: var(--accent);
-  border: 1px solid rgba(0,229,255,.2);
-  border-radius: 2px; font-size: 11px; margin: 2px;
-  font-family: var(--font-tech);
-  cursor: pointer; transition: all .2s;
-}
-.model-tag.active { border-color: var(--accent); background: rgba(0,229,255,.18); box-shadow: 0 0 10px rgba(0,229,255,.25); }
-.model-tag:hover { border-color: var(--accent); }
-
-/* ─── Toast ──────────────────────────────────────────────── */
-.toast {
-  position: fixed; bottom: 24px; right: 24px;
-  padding: 12px 20px; border-radius: 3px;
-  font-size: 13px; z-index: 10000; display: none;
-  animation: slideIn .3s ease;
-  letter-spacing: .5px;
-}
-.toast.success { background: linear-gradient(135deg, #00c97f, #008051); color: #02180e; font-weight: 600; box-shadow: 0 0 24px rgba(0,255,157,.45); }
-.toast.error { background: linear-gradient(135deg, #ff2a6d, #b8124a); color: #fff; box-shadow: 0 0 24px rgba(255,42,109,.45); }
-@keyframes slideIn { from { transform: translateY(20px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
-
-/* ─── Loading ────────────────────────────────────────────── */
-.loading { text-align: center; padding: 40px; color: var(--muted); }
-.spinner {
-  display: inline-block; width: 20px; height: 20px;
-  border: 2px solid var(--border); border-top-color: var(--accent);
-  border-radius: 50%; animation: spin .8s linear infinite;
-  margin-right: 8px; vertical-align: middle;
-  filter: drop-shadow(0 0 6px rgba(0,229,255,.5));
-}
-@keyframes spin { to { transform: rotate(360deg); } }
-
-/* ─── 深色滚动条 ─────────────────────────────────────────── */
-::-webkit-scrollbar { width: 10px; height: 10px; }
-::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: #14263f; border-radius: 2px; border: 2px solid var(--bg); }
-::-webkit-scrollbar-thumb:hover { background: rgba(0,229,255,.35); }
-
-@media (max-width: 768px) {
-  .sidebar { display: none; }
-  .main { padding: 16px; }
-  .form-row { grid-template-columns: 1fr; }
-  .quick-actions { grid-template-columns: 1fr; }
-}
-
-/* ─── 设置向导 ───────────────────────────────────────────── */
-.setup-step {
-  padding: 6px 14px;
-  border-radius: 2px;
-  font-size: 12px;
-  letter-spacing: 1px;
-  color: var(--muted);
-  background: rgba(19,30,54,.6);
-  border: 1px solid var(--border);
-  font-family: var(--font-tech);
-}
-.setup-step.active {
-  color: var(--accent);
-  border-color: var(--accent);
-  background: rgba(0,229,255,.08);
-  text-shadow: 0 0 10px rgba(0,229,255,.5);
-  box-shadow: 0 0 12px rgba(0,229,255,.15);
-}
-.setup-step.done {
-  color: var(--green);
-  border-color: rgba(0,255,157,.5);
-  background: rgba(0,255,157,.06);
-}
-.setup-env-badge {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 12px;
-  background: rgba(0,229,255,.05);
-  border: 1px solid rgba(0,229,255,.2);
-  border-radius: 3px;
-  font-size: 12px;
-  margin-top: 12px;
-}
-.setup-env-badge code {
-  background: rgba(4,7,14,.9);
-  padding: 2px 6px;
-  border-radius: 2px;
-  font-family: var(--font-tech);
-  color: var(--accent);
-}
-.env-icon { font-size: 16px; }
-
-/* --- SVG icons --- */
-.ic {
-  width: 15px; height: 15px; flex-shrink: 0;
-  fill: none; stroke: currentColor; stroke-width: 2;
-  stroke-linecap: round; stroke-linejoin: round;
-  vertical-align: -2px;
-}
-.ic-lg { width: 24px; height: 24px; vertical-align: 0; }
-.logo h1 .ic { width: 18px; height: 18px; color: var(--accent); filter: drop-shadow(0 0 8px rgba(0,229,255,.7)); vertical-align: -3px; }
-.nav-item .ic { width: 16px; height: 16px; }
-.nav-item.active .ic { filter: drop-shadow(0 0 6px rgba(0,229,255,.7)); }
-.header h2 .ic { width: 19px; height: 19px; color: var(--accent); filter: drop-shadow(0 0 8px rgba(0,229,255,.55)); vertical-align: -3px; margin-right: 2px; }
-.quick-icon .ic { width: 24px; height: 24px; }
-.is-green .quick-icon .ic { color: var(--green); filter: drop-shadow(0 0 6px rgba(0,255,157,.6)); }
-.is-blue .quick-icon .ic { color: var(--accent); filter: drop-shadow(0 0 6px rgba(0,229,255,.6)); }
-.btn .ic { width: 13px; height: 13px; }
-.action-card h4 .ic { width: 14px; height: 14px; color: var(--accent); vertical-align: -2px; margin-right: 4px; }
-.env-icon .ic { width: 16px; height: 16px; color: var(--accent); }
-</style>
+<script>
+(function () {
+  try {
+    if (localStorage.getItem('memoir-theme') === 'dark') {
+      document.documentElement.dataset.theme = 'dark';
+    }
+  } catch (e) {}
+})();
+</script>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+<script src="{{ url_for('static', filename='js/app.js') }}" defer></script>
 </head>
 <body>
-<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+
+<svg xmlns="http://www.w3.org/2000/svg" style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true">
 <symbol id="i-camera" viewBox="0 0 24 24"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></symbol>
 <symbol id="i-gauge" viewBox="0 0 24 24"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></symbol>
 <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/><path d="M3.22 12H9.5l.5-1 2 4.5 2-7 1.5 3.5h5.27"/></symbol>
@@ -510,493 +41,108 @@ body::after {
 <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></symbol>
 <symbol id="i-wrench" viewBox="0 0 24 24"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></symbol>
 <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></symbol>
+<symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></symbol>
+<symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></symbol>
+<symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h16"/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+<symbol id="i-edit" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></symbol>
+<symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M10 11v6"/><path d="M14 11v6"/></symbol>
+<symbol id="i-save" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8"/><path d="M7 3v5h8"/></symbol>
+<symbol id="i-copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+<symbol id="i-play" viewBox="0 0 24 24"><polygon points="6 3 20 12 6 21 6 3"/></symbol>
+<symbol id="i-pause" viewBox="0 0 24 24"><rect width="4" height="16" x="6" y="4" rx="1"/><rect width="4" height="16" x="14" y="4" rx="1"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+<symbol id="i-cloud" viewBox="0 0 24 24"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></symbol>
+<symbol id="i-folder" viewBox="0 0 24 24"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
+<symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></symbol>
+<symbol id="i-calendar" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/></symbol>
+<symbol id="i-cpu" viewBox="0 0 24 24"><rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M9 2v2"/><path d="M15 2v2"/><path d="M9 20v2"/><path d="M15 20v2"/><path d="M2 9h2"/><path d="M2 15h2"/><path d="M20 9h2"/><path d="M20 15h2"/></symbol>
+<symbol id="i-server" viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="2" rx="2"/><rect width="20" height="8" x="2" y="14" rx="2"/><path d="M6 6h.01"/><path d="M6 18h.01"/></symbol>
+<symbol id="i-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+<symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
 </svg>
 
-<div class="layout">
-
-<!-- 侧边栏 -->
-<div class="sidebar">
-  <div class="logo">
-    <h1><svg class="ic"><use href="#i-camera"/></svg> Memoir</h1>
-    <p>ZecTrix Note4 管理后台</p>
-  </div>
-  <div class="nav-item active" data-page="dashboard" onclick="switchPage('dashboard')"><svg class="ic"><use href="#i-gauge"/></svg> 面板</div>
-  <div class="nav-item" data-page="health" onclick="switchPage('health');loadHealth();"><svg class="ic"><use href="#i-pulse"/></svg> 健康检查</div>
-      <div class="nav-item" data-page="tasks" onclick="switchPage('tasks');loadTasks();pollProgress();"><svg class="ic"><use href="#i-clock"/></svg> 定时任务</div>
-  <div class="nav-item" data-page="config" onclick="switchPage('config');loadConfig();"><svg class="ic"><use href="#i-settings"/></svg> 配置</div>
-  <div class="nav-item" data-page="logs" onclick="switchPage('logs');loadLogs();"><svg class="ic"><use href="#i-file"/></svg> 日志</div>
-  <div class="nav-item" data-page="gallery" onclick="switchPage('gallery');loadGallery();"><svg class="ic"><use href="#i-image"/></svg> 已评分</div>
-  <div class="nav-item" data-page="actions" onclick="switchPage('actions')"><svg class="ic"><use href="#i-sliders"/></svg> 操作</div>
-  <div class="nav-item" data-page="about" onclick="switchPage('about');loadAbout();"><svg class="ic"><use href="#i-info"/></svg> 关于</div>
+<div class="mobile-bar">
+  <button id="menu-toggle" class="icon-btn" aria-label="打开菜单" aria-expanded="false" onclick="toggleMenu()">
+    <svg class="ic"><use href="#i-menu"/></svg>
+  </button>
+  <div class="mobile-brand"><svg class="ic"><use href="#i-camera"/></svg> Memoir</div>
 </div>
+<div id="sidebar-backdrop" class="sidebar-backdrop" onclick="toggleMenu(false)"></div>
 
-<!-- 初始化引导（首次启动时显示） -->
-<div id="setup-overlay" style="display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:var(--bg);z-index:999;overflow-y:auto;">
-  <div style="max-width:700px;margin:40px auto;padding:0 20px;">
-    <!-- 头部 -->
-    <div style="text-align:center;margin-bottom:32px;">
-      <h1 style="font-size:28px;margin-bottom:8px;"><svg class="ic"><use href="#i-zap"/></svg> 欢迎使用 Memoir</h1>
-      <p style="color:var(--muted);font-size:14px;">ZecTrix Note4 岁月史书推送系统</p>
-      <p style="color:var(--muted);font-size:13px;margin-top:4px;">首次启动，请完成以下初始化配置</p>
-    </div>
-
-    <!-- 步骤指示器 -->
-    <div style="display:flex;justify-content:center;gap:8px;margin-bottom:32px;">
-      <div class="setup-step active" data-step="1">1. 照片目录</div>
-      <div class="setup-step" data-step="2">2. AI 服务</div>
-      <div class="setup-step" data-step="3">3. 推送配置</div>
-      <div class="setup-step" data-step="4">4. 确认启动</div>
-    </div>
-
-    <!-- 步骤 1: 照片目录 -->
-    <div id="setup-step-1" class="setup-content active">
-      <div class="card" style="padding:24px;">
-        <h3 style="margin-bottom:16px;"><svg class="ic"><use href="#i-camera"/></svg> 照片目录配置</h3>
-        <p style="color:var(--muted);font-size:13px;margin-bottom:16px;">选择存储照片的目录，系统将扫描此目录建立索引</p>
-
-        <div class="form-group">
-          <label>照片目录路径</label>
-          <div style="display:flex;gap:8px;">
-            <input id="setup-photo-dir" style="flex:1;" placeholder="例如: /photos 或 D:\Photos">
-            <button class="btn btn-ghost btn-sm" onclick="setupAutoDetect()">🔍 自动检测</button>
-          </div>
-          <div id="setup-photo-hint" style="font-size:11px;color:var(--muted);margin-top:6px;">正在检测环境变量...</div>
-        </div>
-
-        <div id="setup-env-photo" class="setup-env-badge" style="display:none;">
-          <span class="env-icon"><svg class="ic"><use href="#i-file"/></svg></span>
-          <span>检测到环境变量 PHOTO_DIR: <code id="setup-env-photo-val"></code></span>
-          <button class="btn btn-ghost btn-sm" onclick="useEnvPhotoDir()">使用此值</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- 步骤 2: AI 服务配置 -->
-    <div id="setup-step-2" class="setup-content" style="display:none;">
-      <div class="card" style="padding:24px;">
-        <h3 style="margin-bottom:16px;">🤖 AI 服务配置</h3>
-        <p style="color:var(--muted);font-size:13px;margin-bottom:16px;">配置 Ollama 服务用于照片智能评分</p>
-
-        <div class="form-group">
-          <label>Ollama 服务地址</label>
-          <input id="setup-ollama-url" placeholder="http://localhost:11434">
-          <div id="setup-env-ollama" class="setup-env-badge" style="display:none;margin-top:6px;">
-            <span class="env-icon"><svg class="ic"><use href="#i-file"/></svg></span>
-            <span>环境变量: <code id="setup-env-ollama-val"></code></span>
-            <button class="btn btn-ghost btn-sm" onclick="useEnvOllamaUrl()">使用</button>
-          </div>
-        </div>
-
-        <div class="form-group">
-          <label>AI 模型</label>
-          <div style="display:flex;gap:8px;">
-            <select id="setup-ollama-model" style="flex:1;">
-              <option value="">请先配置 Ollama 地址</option>
-            </select>
-            <button class="btn btn-ghost btn-sm" onclick="setupLoadModels()"><svg class="ic"><use href="#i-refresh"/></svg> 刷新</button>
-          </div>
-          <div id="setup-ollama-status" style="font-size:11px;margin-top:6px;"></div>
-        </div>
-
-        <div id="setup-env-model" class="setup-env-badge" style="display:none;">
-          <span class="env-icon"><svg class="ic"><use href="#i-file"/></svg></span>
-          <span>环境变量 OLLAMA_MODEL: <code id="setup-env-model-val"></code></span>
-          <button class="btn btn-ghost btn-sm" onclick="useEnvModel()">使用</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- 步骤 3: 推送配置 -->
-    <div id="setup-step-3" class="setup-content" style="display:none;">
-      <div class="card" style="padding:24px;">
-        <h3 style="margin-bottom:16px;"><svg class="ic"><use href="#i-signal"/></svg> 推送设备配置</h3>
-        <p style="color:var(--muted);font-size:13px;margin-bottom:16px;">配置 ZecTrix Note4 设备推送参数（可选，稍后配置）</p>
-
-        <div class="form-row">
-          <div class="form-group">
-            <label>设备 MAC 地址</label>
-            <input id="setup-device-mac" placeholder="xx:xx:xx:xx:xx:xx">
-          </div>
-          <div class="form-group">
-            <label>API Key</label>
-            <input id="setup-api-key" type="password" placeholder="输入 API Key">
-          </div>
-        </div>
-
-        <div id="setup-env-push" class="setup-env-badge" style="display:none;">
-          <span class="env-icon"><svg class="ic"><use href="#i-file"/></svg></span>
-          <span>检测到环境变量: API_KEY, DEVICE_MAC</span>
-          <button class="btn btn-ghost btn-sm" onclick="useEnvPushConfig()">使用</button>
-        </div>
-
-        <div style="margin-top:12px;padding:12px;background:rgba(59,130,246,0.1);border-radius:8px;font-size:12px;color:var(--accent);">
-          💡 推送配置可以稍后在「配置」页面中修改
-        </div>
-      </div>
-    </div>
-
-    <!-- 步骤 4: 确认启动 -->
-    <div id="setup-step-4" class="setup-content" style="display:none;">
-      <div class="card" style="padding:24px;">
-        <h3 style="margin-bottom:16px;">✅ 确认配置</h3>
-        <p style="color:var(--muted);font-size:13px;margin-bottom:16px;">请确认以下配置信息</p>
-
-        <div id="setup-summary" style="background:var(--bg);border-radius:8px;padding:16px;font-size:13px;">
-          <!-- 动态填充 -->
-        </div>
-
-        <div style="margin-top:20px;">
-          <label style="display:flex;align-items:center;gap:10px;cursor:pointer;margin-bottom:12px;">
-            <input type="checkbox" id="setup-build-index" checked style="width:18px;height:18px;">
-            <div>
-              <div style="font-weight:500;"><svg class="ic"><use href="#i-database"/></svg> 建立照片索引</div>
-              <div style="color:var(--muted);font-size:11px;">扫描照片目录，生成索引文件</div>
-            </div>
-          </label>
-          <label style="display:flex;align-items:center;gap:10px;cursor:pointer;">
-            <input type="checkbox" id="setup-create-tasks" checked style="width:18px;height:18px;">
-            <div>
-              <div style="font-weight:500;"><svg class="ic"><use href="#i-clock"/></svg> 创建定时任务</div>
-              <div style="color:var(--muted);font-size:11px;">每天凌晨3点自动评分 | 每天早8点自动推送</div>
-            </div>
-          </label>
-        </div>
-      </div>
-    </div>
-
-    <!-- 错误提示 -->
-    <div id="setup-errors" style="color:var(--red);margin:16px 0;display:none;"></div>
-
-    <!-- 按钮栏 -->
-    <div style="display:flex;gap:12px;margin-top:24px;">
-      <button id="setup-prev-btn" class="btn btn-ghost" style="flex:1;padding:12px;" onclick="setupPrev()" disabled>上一步</button>
-      <button id="setup-next-btn" class="btn btn-primary" style="flex:2;padding:12px;" onclick="setupNext()">下一步</button>
+<aside class="sidebar" id="sidebar">
+  <div class="brand">
+    <div class="brand-mark"><svg class="ic"><use href="#i-camera"/></svg></div>
+    <div>
+      <h1>Memoir</h1>
+      <p>岁月史书 · ZecTrix Note4</p>
     </div>
   </div>
-</div>
 
-
-
-<script>
-// 初始化引导状态
-let setupState = {
-  step: 1,
-  envConfig: {},
-  ollamaRunning: false,
-  ollamaModels: [],
-};
-
-// 步骤导航
-function setupUpdateUI() {
-  const step = setupState.step;
-
-  // 更新步骤指示器
-  document.querySelectorAll('.setup-step').forEach((el, i) => {
-    el.classList.remove('active', 'done');
-    if (i + 1 === step) el.classList.add('active');
-    else if (i + 1 < step) el.classList.add('done');
-  });
-
-  // 显示当前步骤内容
-  document.querySelectorAll('.setup-content').forEach((el, i) => {
-    el.style.display = (i + 1 === step) ? 'block' : 'none';
-  });
-
-  // 按钮状态
-  document.getElementById('setup-prev-btn').disabled = (step === 1);
-  const nextBtn = document.getElementById('setup-next-btn');
-  if (step === 4) {
-    nextBtn.textContent = '✅ 一键初始化';
-    nextBtn.className = 'btn btn-green';
-    nextBtn.style.flex = '2';
-  } else {
-    nextBtn.textContent = '下一步';
-    nextBtn.className = 'btn btn-primary';
-    nextBtn.style.flex = '2';
-  }
-
-  // 步骤 4 时更新摘要
-  if (step === 4) {
-    updateSetupSummary();
-  }
-}
-
-function setupNext() {
-  const step = setupState.step;
-
-  // 验证当前步骤
-  if (step === 1) {
-    const photoDir = document.getElementById('setup-photo-dir').value.trim();
-    if (!photoDir) {
-      showToast('请输入照片目录路径', 'error');
-      return;
-    }
-  }
-
-  if (step < 4) {
-    setupState.step = step + 1;
-    setupUpdateUI();
-
-    // 进入步骤 2 时加载模型列表
-    if (setupState.step === 2) {
-      setupLoadModels();
-    }
-  } else {
-    // 步骤 4: 执行初始化
-    setupApply();
-  }
-}
-
-function setupPrev() {
-  if (setupState.step > 1) {
-    setupState.step--;
-    setupUpdateUI();
-  }
-}
-
-// 环境变量使用
-function useEnvPhotoDir() {
-  document.getElementById('setup-photo-dir').value = setupState.envConfig.photo_dir || '';
-  document.getElementById('setup-photo-hint').textContent = '✅ 已使用环境变量值';
-  document.getElementById('setup-photo-hint').style.color = 'var(--green)';
-}
-
-function useEnvOllamaUrl() {
-  document.getElementById('setup-ollama-url').value = setupState.envConfig.ollama_url || '';
-}
-
-function useEnvModel() {
-  const model = setupState.envConfig.ollama_model;
-  const sel = document.getElementById('setup-ollama-model');
-  const opt = Array.from(sel.options).find(o => o.value === model);
-  if (opt) opt.selected = true;
-}
-
-function useEnvPushConfig() {
-  document.getElementById('setup-device-mac').value = setupState.envConfig.device_mac || '';
-  document.getElementById('setup-api-key').value = setupState.envConfig.api_key || '';
-}
-
-// 自动检测照片目录
-function setupAutoDetect() {
-  const hint = document.getElementById('setup-photo-hint');
-  hint.textContent = '🔍 检测中...';
-  hint.style.color = 'var(--muted)';
-
-  fetch('/api/setup/status')
-    .then(r => r.json())
-    .then(data => {
-      if (data.detected_photo_dir) {
-        document.getElementById('setup-photo-dir').value = data.detected_photo_dir;
-        hint.textContent = '✅ 已检测到: ' + data.detected_photo_dir;
-        hint.style.color = 'var(--green)';
-      } else {
-        hint.textContent = '⚠️ 未检测到照片目录，请手动输入';
-        hint.style.color = 'var(--yellow)';
-      }
-    })
-    .catch(() => {
-      hint.textContent = '❌ 检测失败，请手动输入';
-      hint.style.color = 'var(--red)';
-    });
-}
-
-// 加载 Ollama 模型列表
-function setupLoadModels() {
-  const url = document.getElementById('setup-ollama-url').value.trim();
-  const sel = document.getElementById('setup-ollama-model');
-  const status = document.getElementById('setup-ollama-status');
-
-  if (!url) {
-    sel.innerHTML = '<option value="">请先输入 Ollama 地址</option>';
-    return;
-  }
-
-  sel.innerHTML = '<option value="">加载中...</option>';
-  sel.disabled = true;
-  status.textContent = '🔄 连接中...';
-  status.style.color = 'var(--muted)';
-
-  // 使用配置的地址或默认地址
-  fetch('/api/models')
-    .then(r => r.json())
-    .then(data => {
-      setupState.ollamaModels = data.models || [];
-      if (data.models.length === 0) {
-        sel.innerHTML = '<option value="">无可用模型</option>';
-        status.textContent = '⚠️ 未发现模型，初始化完成后系统会自动拉取（首次需几分钟）';
-        status.style.color = 'var(--yellow)';
-      } else {
-        const installed = data.models || [];
-        const list = installed.slice();
-        // 环境变量/当前配置指定的模型即使还没拉取，也要能选到，
-        // 否则会被静默换成列表里的第一个模型
-        const want = setupState.envConfig.ollama_model || data.current || '';
-        if (want && !list.includes(want)) list.push(want);
-        sel.innerHTML = list.map(m => {
-          const missing = installed.includes(m) ? '' : '（未安装）';
-          return `<option value="${m}" ${m === want ? 'selected' : ''}>${m}${missing}</option>`;
-        }).join('');
-        status.textContent = '✅ 已连接，发现 ' + installed.length + ' 个模型';
-        status.style.color = 'var(--green)';
-      }
-      sel.disabled = false;
-    })
-    .catch(() => {
-      sel.innerHTML = '<option value="">连接失败</option>';
-      sel.disabled = false;
-      status.textContent = '❌ 无法连接 Ollama 服务';
-      status.style.color = 'var(--red)';
-    });
-}
-
-// 更新配置摘要
-function updateSetupSummary() {
-  const photoDir = document.getElementById('setup-photo-dir').value || '未配置';
-  const ollamaUrl = document.getElementById('setup-ollama-url').value || '未配置';
-  const ollamaModel = document.getElementById('setup-ollama-model').value || '未选择';
-  const deviceMac = document.getElementById('setup-device-mac').value || '未配置';
-  const buildIndex = document.getElementById('setup-build-index').checked;
-  const createTasks = document.getElementById('setup-create-tasks').checked;
-
-  document.getElementById('setup-summary').innerHTML = `
-    <div style="display:grid;grid-template-columns:120px 1fr;gap:8px;">
-      <div style="color:var(--muted);">📸 照片目录:</div>
-      <div>${escapeHtml(photoDir)}</div>
-      <div style="color:var(--muted);">🤖 Ollama:</div>
-      <div>${escapeHtml(ollamaUrl)}</div>
-      <div style="color:var(--muted);">🧠 AI 模型:</div>
-      <div>${escapeHtml(ollamaModel)}</div>
-      <div style="color:var(--muted);">📡 设备 MAC:</div>
-      <div>${deviceMac ? escapeHtml(deviceMac.slice(0, 14)) + '...' : '未配置'}</div>
+  <nav class="nav">
+    <div class="nav-group">
+      <div class="nav-group-title">总览</div>
+      <div class="nav-item active" data-page="dashboard" onclick="switchPage('dashboard')">
+        <svg class="ic"><use href="#i-gauge"/></svg> 面板
+      </div>
+      <div class="nav-item" data-page="gallery" onclick="switchPage('gallery');loadGallery();">
+        <svg class="ic"><use href="#i-image"/></svg> 已评分
+      </div>
     </div>
-    <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border);">
-      <div>${buildIndex ? '✅' : '⬜'} 建立照片索引</div>
-      <div style="margin-top:4px;">${createTasks ? '✅' : '⬜'} 创建定时任务（每日评分 + 推送）</div>
+
+    <div class="nav-group">
+      <div class="nav-group-title">自动化</div>
+      <div class="nav-item" data-page="tasks" onclick="switchPage('tasks');loadTasks();pollProgress();">
+        <svg class="ic"><use href="#i-clock"/></svg> 定时任务
+      </div>
+      <div class="nav-item" data-page="actions" onclick="switchPage('actions')">
+        <svg class="ic"><use href="#i-sliders"/></svg> 操作
+      </div>
     </div>
-  `;
-}
 
-// 执行初始化
-function setupApply() {
-  const btn = document.getElementById('setup-next-btn');
-  const prevBtn = document.getElementById('setup-prev-btn');
-  btn.disabled = true;
-  prevBtn.disabled = true;
-  btn.textContent = '⏳ 初始化中...';
+    <div class="nav-group">
+      <div class="nav-group-title">系统</div>
+      <div class="nav-item" data-page="health" onclick="switchPage('health');loadHealth();">
+        <svg class="ic"><use href="#i-pulse"/></svg> 健康检查
+      </div>
+      <div class="nav-item" data-page="logs" onclick="switchPage('logs');loadLogs();">
+        <svg class="ic"><use href="#i-file"/></svg> 日志
+      </div>
+      <div class="nav-item" data-page="config" onclick="switchPage('config');loadConfig();">
+        <svg class="ic"><use href="#i-settings"/></svg> 配置
+      </div>
+      <div class="nav-item" data-page="about" onclick="switchPage('about');loadAbout();">
+        <svg class="ic"><use href="#i-info"/></svg> 关于
+      </div>
+    </div>
+  </nav>
 
-  const data = {
-    photo_dir: document.getElementById('setup-photo-dir').value,
-    ollama_url: document.getElementById('setup-ollama-url').value,
-    ollama_model: document.getElementById('setup-ollama-model').value,
-    device_mac: document.getElementById('setup-device-mac').value,
-    api_key: document.getElementById('setup-api-key').value,
-    build_index: document.getElementById('setup-build-index').checked,
-    create_tasks: document.getElementById('setup-create-tasks').checked,
-  };
+  <div class="sidebar-footer">
+    <button id="theme-toggle" class="theme-toggle" onclick="toggleTheme()" aria-label="切换到深色模式">
+      <svg class="ic"><use href="#i-moon"/></svg>
+      <span class="theme-label">深色模式</span>
+    </button>
+    <div class="sidebar-note">Ink &amp; Paper</div>
+  </div>
+</aside>
 
-  fetch('/api/setup/apply', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify(data),
-  })
-    .then(r => r.json())
-    .then(resp => {
-      if (resp.success) {
-        btn.textContent = '✅ 初始化完成！';
-        btn.style.background = 'var(--green)';
-        showToast('🎉 初始化成功！即将刷新页面...');
-        setTimeout(() => {
-          document.getElementById('setup-overlay').style.display = 'none';
-          location.reload();
-        }, 2000);
-      } else {
-        btn.disabled = false;
-        prevBtn.disabled = false;
-        btn.textContent = '✅ 一键初始化';
-        document.getElementById('setup-errors').style.display = 'block';
-        document.getElementById('setup-errors').textContent = '❌ ' + (resp.error || '初始化失败');
-      }
-    })
-    .catch(e => {
-      btn.disabled = false;
-      prevBtn.disabled = false;
-      btn.textContent = '✅ 一键初始化';
-      document.getElementById('setup-errors').style.display = 'block';
-      document.getElementById('setup-errors').textContent = '❌ ' + e.message;
-    });
-}
-
-// 检查是否需要初始化
-function checkSetupNeeded() {
-  fetch('/api/setup/status')
-    .then(r => r.json())
-    .then(data => {
-      if (data.need_setup) {
-        document.getElementById('setup-overlay').style.display = 'block';
-
-        // 保存环境变量配置
-        setupState.envConfig = data.env_config || {};
-        setupState.ollamaRunning = data.ollama_running || false;
-
-        // 填充环境变量提示
-        const env = data.env_config || {};
-
-        // 照片目录
-        if (env.photo_dir) {
-          document.getElementById('setup-env-photo').style.display = 'flex';
-          document.getElementById('setup-env-photo-val').textContent = env.photo_dir;
-          document.getElementById('setup-photo-dir').value = env.photo_dir;
-          document.getElementById('setup-photo-hint').textContent = '✅ 已从环境变量读取';
-          document.getElementById('setup-photo-hint').style.color = 'var(--green)';
-        } else if (data.detected_photo_dir) {
-          document.getElementById('setup-photo-dir').value = data.detected_photo_dir;
-          document.getElementById('setup-photo-hint').textContent = '✅ 已自动检测: ' + data.detected_photo_dir;
-          document.getElementById('setup-photo-hint').style.color = 'var(--green)';
-        } else {
-          document.getElementById('setup-photo-hint').textContent = '请输入照片目录路径';
-        }
-
-        // Ollama
-        if (env.ollama_url) {
-          document.getElementById('setup-env-ollama').style.display = 'flex';
-          document.getElementById('setup-env-ollama-val').textContent = env.ollama_url;
-          document.getElementById('setup-ollama-url').value = env.ollama_url;
-        }
-        if (env.ollama_model) {
-          document.getElementById('setup-env-model').style.display = 'flex';
-          document.getElementById('setup-env-model-val').textContent = env.ollama_model;
-        }
-
-        // 推送配置
-        if (env.api_key || env.device_mac) {
-          document.getElementById('setup-env-push').style.display = 'flex';
-          if (env.device_mac) document.getElementById('setup-device-mac').value = env.device_mac;
-          if (env.api_key) document.getElementById('setup-api-key').value = env.api_key;
-        }
-
-        setupUpdateUI();
-      }
-    })
-    .catch(() => {});
-}
-
-document.addEventListener('DOMContentLoaded', () => {
-  checkSetupNeeded();
-});
-</script>
-
-<!-- 主内容 -->
 <div class="main">
 
-  <!-- ===== 面板页 ===== -->
+  <!-- ===== 面板 ===== -->
   <div id="page-dashboard" class="page active">
-    <div class="header">
-      <h2><svg class="ic"><use href="#i-gauge"/></svg> 系统面板</h2>
-      <p id="dashboard-time">加载中...</p>
+    <div class="page-header">
+      <div>
+        <h2><svg class="ic"><use href="#i-gauge"/></svg> 系统面板</h2>
+        <p id="dashboard-time">加载中...</p>
+      </div>
+      <div class="header-actions">
+        <button class="btn btn-ghost btn-sm" onclick="loadDashboard()">
+          <svg class="ic"><use href="#i-refresh"/></svg> 刷新
+        </button>
+      </div>
     </div>
 
-    <!-- ⚡ 快捷操作 -->
     <div class="quick-actions">
       <div class="quick-card is-green">
         <div class="quick-icon"><svg class="ic ic-lg"><use href="#i-zap"/></svg></div>
@@ -1004,7 +150,7 @@ document.addEventListener('DOMContentLoaded', () => {
           <h4>一键全流程</h4>
           <p>建索引 → AI 评分，推荐日常使用</p>
         </div>
-        <button class="btn btn-hero btn-hero-green" onclick="runLongTask('score_full')">立即执行</button>
+        <button class="btn btn-hero btn-hero-green" onclick="runLongTask('score_full', this)">立即执行</button>
       </div>
       <div class="quick-card is-blue">
         <div class="quick-icon"><svg class="ic ic-lg"><use href="#i-signal"/></svg></div>
@@ -1019,16 +165,15 @@ document.addEventListener('DOMContentLoaded', () => {
       </div>
     </div>
 
-    <!-- 📡 今日推送 -->
-    <div class="card" id="today-push-card" style="margin-bottom:24px;">
-      <div style="display:flex;justify-content:space-between;align-items:center;">
-        <h3 style="font-size:14px;"><svg class="ic"><use href="#i-signal"/></svg> 今日推送</h3>
-        <span id="today-push-meta" style="font-size:12px;color:var(--muted);"></span>
+    <section class="card today-push" id="today-push-card">
+      <div class="card-head">
+        <h3><svg class="ic"><use href="#i-signal"/></svg> 今日推送</h3>
+        <span id="today-push-meta" class="muted-text"></span>
       </div>
       <div id="today-push-body">
-        <div style="padding:16px 0;text-align:center;color:var(--muted);font-size:13px;">加载中...</div>
+        <div class="empty-state">加载中...</div>
       </div>
-    </div>
+    </section>
 
     <div class="grid" id="stats-grid">
       <div class="card"><div class="label">索引照片</div><div class="value" id="stat-index-total">-</div></div>
@@ -1037,25 +182,29 @@ document.addEventListener('DOMContentLoaded', () => {
       <div class="card"><div class="label">待处理</div><div class="value" id="stat-pending">-</div></div>
       <div class="card"><div class="label">失败</div><div class="value" id="stat-error">-</div></div>
     </div>
-    <div class="grid" style="grid-template-columns:1fr 1fr;">
+
+    <div class="grid two-col">
       <div class="card">
         <div class="label">Ollama 地址</div>
         <div class="value" style="font-size:16px;" id="cfg-ollama-url">-</div>
       </div>
       <div class="card">
-        <div class="label">✅ Ollama 状态</div>
+        <div class="label">Ollama 状态</div>
         <div class="value" style="font-size:16px;" id="dashboard-ollama-status">
-          <span id="ollama-status-dot" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--red);margin-right:6px;"></span>
-          <span id="ollama-status-text">检测中...</span>
+          <span class="ollama-status-line">
+            <span id="ollama-status-dot" class="status-dot"></span>
+            <span id="ollama-status-text">检测中...</span>
+          </span>
         </div>
         <div class="sub" id="cfg-thread-info"></div>
         <div class="sub" id="ollama-models-info" style="margin-top:2px;"></div>
       </div>
     </div>
-    <div class="grid" style="grid-template-columns:1fr 1fr;">
+
+    <div class="grid two-col">
       <div class="card">
         <div class="label">照片目录</div>
-        <div style="font-size:13px;margin-top:6px;color:var(--muted);word-break:break-all;" id="cfg-photo-dir">-</div>
+        <div class="sub" style="word-break:break-all;" id="cfg-photo-dir">-</div>
       </div>
       <div class="card">
         <div class="label">数据库大小</div>
@@ -1063,15 +212,18 @@ document.addEventListener('DOMContentLoaded', () => {
       </div>
     </div>
 
-    <!-- 实时进度 -->
-    <div class="progress-section card" id="progress-section" style="display:none;">
-      <div style="display:flex;justify-content:space-between;align-items:center;">
-        <h3 style="font-size:14px;"><svg class="ic"><use href="#i-rotate"/></svg> <span id="progress-title">任务执行中</span></h3>
-        <div style="display:flex;align-items:center;gap:8px;">
-          <span id="progress-source-badge" style="display:none;font-size:11px;color:var(--yellow);">⏰ 定时任务</span>
+    <section class="card progress-section" id="progress-section" style="display:none;">
+      <div class="card-head">
+        <h3><svg class="ic"><use href="#i-rotate"/></svg> <span id="progress-title">任务执行中</span></h3>
+        <div class="inline-actions">
+          <span id="progress-source-badge" class="chip" style="display:none;">定时任务</span>
           <span id="progress-status" style="font-size:12px;color:var(--green);">运行中</span>
-          <button class="btn btn-ghost btn-sm" id="btn-pause-task" onclick="togglePauseTask()" title="挂起进程让出系统资源，可随时继续">⏸️ 暂停</button>
-          <button class="btn btn-danger btn-sm" onclick="stopTask()"><svg class="ic"><use href="#i-stop"/></svg> 停止</button>
+          <button class="btn btn-ghost btn-sm" id="btn-pause-task" onclick="togglePauseTask()" title="挂起进程让出系统资源，可随时继续">
+            <svg class="ic"><use href="#i-pause"/></svg> 暂停
+          </button>
+          <button class="btn btn-danger btn-sm" onclick="stopTask()">
+            <svg class="ic"><use href="#i-stop"/></svg> 停止
+          </button>
         </div>
       </div>
       <div class="progress-bar-bg"><div class="progress-bar-fill" id="progress-bar"></div></div>
@@ -1085,27 +237,28 @@ document.addEventListener('DOMContentLoaded', () => {
         <div class="progress-stat"><div class="num" id="p-success" style="color:var(--green);">0</div><div class="lbl">成功</div></div>
         <div class="progress-stat"><div class="num" id="p-errors" style="color:var(--red);">0</div><div class="lbl">失败</div></div>
       </div>
-      <div style="font-size:11px;color:var(--muted);margin-top:8px;">
-        当前照片：<span id="p-last-photo">-</span>
-      </div>
+      <div class="progress-current">当前照片：<span id="p-last-photo">-</span></div>
       <div class="progress-log" id="progress-log"></div>
-    </div>
+    </section>
   </div>
 
-  <!-- ===== 健康检查页 ===== -->
+  <!-- ===== 健康检查 ===== -->
   <div id="page-health" class="page">
-    <div class="header" style="display:flex;justify-content:space-between;align-items:center;">
+    <div class="page-header">
       <div>
         <h2><svg class="ic"><use href="#i-pulse"/></svg> 系统健康检查</h2>
         <p>自动检测运行环境、依赖和配置状态</p>
       </div>
-      <div style="display:flex;gap:8px;">
-        <button class="btn btn-ghost" onclick="loadHealth()"><svg class="ic"><use href="#i-refresh"/></svg> 刷新</button>
-        <button class="btn btn-green" onclick="runHealthFix()"><svg class="ic"><use href="#i-wrench"/></svg> 一键修复</button>
+      <div class="header-actions">
+        <button class="btn btn-ghost" onclick="loadHealth()">
+          <svg class="ic"><use href="#i-refresh"/></svg> 刷新
+        </button>
+        <button class="btn btn-green" onclick="runHealthFix()">
+          <svg class="ic"><use href="#i-wrench"/></svg> 一键修复
+        </button>
       </div>
     </div>
 
-    <!-- 环境概览 -->
     <div class="grid" id="health-env-grid">
       <div class="card"><div class="label">运行环境</div><div class="value" style="font-size:16px;" id="health-env-type">-</div></div>
       <div class="card"><div class="label">Python 版本</div><div class="value" style="font-size:16px;" id="health-python-ver">-</div></div>
@@ -1113,255 +266,405 @@ document.addEventListener('DOMContentLoaded', () => {
       <div class="card"><div class="label">GPU</div><div class="value" style="font-size:16px;" id="health-gpu">-</div></div>
     </div>
 
-    <!-- 检查项 -->
-    <div id="health-items" style="display:flex;flex-direction:column;gap:8px;">
+    <div id="health-items" class="health-list">
       <div class="loading"><div class="spinner"></div>检测中...</div>
     </div>
   </div>
 
-  <!-- ===== 定时任务页 ===== -->
+  <!-- ===== 定时任务 ===== -->
   <div id="page-tasks" class="page">
-    <div class="header" style="display:flex;justify-content:space-between;align-items:center;">
+    <div class="page-header">
       <div>
         <h2><svg class="ic"><use href="#i-clock"/></svg> 定时任务管理</h2>
         <p>定时执行增量评分、推送等操作</p>
       </div>
-      <button class="btn btn-primary" onclick="openTaskModal()"><svg class="ic"><use href="#i-plus"/></svg> 新建任务</button>
+      <div class="header-actions">
+        <button class="btn btn-primary" onclick="openTaskModal()">
+          <svg class="ic"><use href="#i-plus"/></svg> 新建任务
+        </button>
+      </div>
     </div>
+
     <div class="card" style="margin-bottom:16px;">
-      <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;">
-        <span style="font-size:12px;color:var(--muted);">⏱️ 下次执行时间预览：</span>
+      <div class="inline-actions">
+        <svg class="ic" style="color:var(--accent);"><use href="#i-calendar"/></svg>
+        <span class="muted-text">下次执行时间预览：</span>
         <span id="scheduler-status" style="font-size:12px;">加载中...</span>
       </div>
     </div>
-    <!-- 运行中任务实时监控 -->
-    <div class="card" id="task-running-banner" style="display:none;margin-bottom:16px;border-color:rgba(0,255,157,.35);">
-      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-        <h3 style="font-size:13px;"><span id="trb-icon">⏰</span> <span id="trb-label">任务执行中</span></h3>
-        <div style="display:flex;align-items:center;gap:8px;">
+
+    <div class="card" id="task-running-banner" style="display:none;margin-bottom:16px;border-color:var(--green);">
+      <div class="card-head" style="margin-bottom:8px;">
+        <h3><span id="trb-icon" class="chip">定时</span> <span id="trb-label">任务执行中</span></h3>
+        <div class="inline-actions">
           <span id="trb-status" style="font-size:12px;color:var(--green);">运行中</span>
-          <button class="btn btn-ghost btn-sm" id="trb-btn-pause" onclick="togglePauseTask()" title="挂起进程让出系统资源，可随时继续">⏸️ 暂停</button>
-          <button class="btn btn-danger btn-sm" onclick="stopTask()">⏹️ 停止</button>
+          <button class="btn btn-ghost btn-sm" id="trb-btn-pause" onclick="togglePauseTask()" title="挂起进程让出系统资源，可随时继续">
+            <svg class="ic"><use href="#i-pause"/></svg> 暂停
+          </button>
+          <button class="btn btn-danger btn-sm" onclick="stopTask()">
+            <svg class="ic"><use href="#i-stop"/></svg> 停止
+          </button>
         </div>
       </div>
-      <div class="progress-bar-bg"><div class="progress-bar-fill" id="trb-bar" style="width:0%;"></div></div>
-      <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin-top:4px;">
+      <div class="progress-bar-bg"><div class="progress-bar-fill" id="trb-bar" style="width:0;"></div></div>
+      <div style="display:flex;justify-content:space-between;gap:8px;font-size:11px;color:var(--text-2);margin-top:4px;">
         <span id="trb-info">-</span>
-        <span id="trb-percent" style="font-family:var(--font-tech);color:var(--accent);">0%</span>
+        <span id="trb-percent" class="mono" style="color:var(--accent);">0%</span>
       </div>
     </div>
+
     <div class="task-list" id="task-list-container">
-      <div class="task-empty"><div class="loading"><div class="spinner"></div>加载任务中...</div></div>
+      <div class="task-empty"><div class="loading" style="padding:0;"><div class="spinner"></div>加载任务中...</div></div>
     </div>
   </div>
 
-  <!-- ===== 配置页 ===== -->
+  <!-- ===== 配置 ===== -->
   <div id="page-config" class="page">
-    <div class="header">
-      <h2><svg class="ic"><use href="#i-settings"/></svg> 系统配置</h2>
-      <p>修改后点击保存，重启容器生效</p>
+    <div class="page-header">
+      <div>
+        <h2><svg class="ic"><use href="#i-settings"/></svg> 系统配置</h2>
+        <p>修改后点击保存，重启容器生效</p>
+      </div>
     </div>
 
-    <div class="card">
-      <h3 style="font-size:14px;margin-bottom:16px;">📂 路径配置</h3>
-        <div class="form-group"><label>照片目录 (photo_dir)</label><input id="cfg-photo_dir" placeholder="/photos"></div>
-        <div class="form-group"><label>数据目录 (project_dir)</label><input id="cfg-project_dir" placeholder="/data"></div>
-        <div class="form-group"><label>索引文件</label><input id="cfg-index_file" placeholder="/data/index.txt"></div>
+    <div class="tabs" id="config-tabs">
+      <button class="cfg-tab active" data-cfg-tab="paths" onclick="switchConfigTab('paths')">
+        <svg class="ic"><use href="#i-folder"/></svg> 路径
+      </button>
+      <button class="cfg-tab" data-cfg-tab="ai" onclick="switchConfigTab('ai')">
+        <svg class="ic"><use href="#i-zap"/></svg> AI 模型
+      </button>
+      <button class="cfg-tab" data-cfg-tab="device" onclick="switchConfigTab('device')">
+        <svg class="ic"><use href="#i-signal"/></svg> 推送设备
+      </button>
+      <button class="cfg-tab" data-cfg-tab="scoring" onclick="switchConfigTab('scoring')">
+        <svg class="ic"><use href="#i-chart"/></svg> 评分
+      </button>
+    </div>
+
+    <div class="cfg-panel active" data-cfg-panel="paths">
+      <div class="card">
+        <h3 class="section-title"><svg class="ic"><use href="#i-folder"/></svg> 路径</h3>
+        <div class="form-group">
+          <label for="cfg-photo_dir">照片目录 <span class="field-var">photo_dir</span></label>
+          <input id="cfg-photo_dir" placeholder="/photos">
+        </div>
+        <div class="form-group">
+          <label for="cfg-project_dir">数据目录 <span class="field-var">project_dir</span></label>
+          <input id="cfg-project_dir" placeholder="/data">
+        </div>
+        <div class="form-group">
+          <label for="cfg-index_file">索引文件 <span class="field-var">index_file</span></label>
+          <input id="cfg-index_file" placeholder="/data/index.txt">
+        </div>
         <div class="form-row">
-          <div class="form-group"><label>评分数据库</label><input id="cfg-score_db" placeholder="/data/scores.sqlite"></div>
-          <div class="form-group"><label>字体文件</label><input id="cfg-font_file" placeholder="/app/font.ttf"></div>
+          <div class="form-group">
+            <label for="cfg-score_db">评分数据库 <span class="field-var">score_db</span></label>
+            <input id="cfg-score_db" placeholder="/data/scores.sqlite">
+          </div>
+          <div class="form-group">
+            <label for="cfg-font_file">字体文件 <span class="field-var">font_file</span></label>
+            <input id="cfg-font_file" placeholder="/app/font.ttf">
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="cfg-panel" data-cfg-panel="ai">
+      <div class="card" style="margin-bottom:16px;">
+        <h3 class="section-title"><svg class="ic"><use href="#i-server"/></svg> Ollama 连接</h3>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="cfg-input-ollama-url">API 地址 <span class="field-var">base_url</span></label>
+            <input id="cfg-input-ollama-url" placeholder="http://localhost:11434">
+          </div>
+          <div class="form-group">
+            <label for="cfg-ollama-timeout">超时（秒） <span class="field-var">timeout</span></label>
+            <input id="cfg-ollama-timeout" placeholder="200">
+          </div>
         </div>
 
-        <h3 style="font-size:14px;margin:20px 0 16px;">🤖 Ollama 配置</h3>
-        <div class="form-row">
-          <div class="form-group"><label>API 地址</label><input id="cfg-input-ollama-url" placeholder="http://localhost:11434"></div>
-          <div class="form-group"><label>超时（秒）</label><input id="cfg-ollama-timeout" placeholder="200"></div>
-        </div>
-
-        <!-- ① 选择本项目实际使用的模型 -->
-        <div class="form-group"><label>使用模型（本项目评分所用）</label>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <div class="form-group">
+          <label for="cfg-ollama-model">使用模型 <span class="field-var">model</span></label>
+          <div class="inline-actions">
             <select id="cfg-ollama-model" style="flex:1;">
               <option value="">加载模型列表中...</option>
             </select>
-            <button class="btn btn-ghost btn-sm" onclick="loadModels()"><svg class="ic"><use href="#i-refresh"/></svg> 刷新列表</button>
+            <button class="btn btn-ghost btn-sm" onclick="loadModels()">
+              <svg class="ic"><use href="#i-refresh"/></svg> 刷新列表
+            </button>
           </div>
-          <div class="hint">选好后点底部「💾 保存配置」生效。列表 = Ollama 已安装模型 + 当前配置的模型（未安装会标注）</div>
+          <div class="hint">选好后点底部「保存配置」生效。列表 = Ollama 已安装模型 + 当前配置的模型（未安装会标注）</div>
         </div>
 
-        <!-- ② 推荐模型一键拉取 -->
-        <div class="form-group"><label>推荐模型</label>
+        <div class="form-group">
+          <label>推荐模型</label>
           <div id="rec-model-list" class="model-list"><div class="hint">加载中…</div></div>
         </div>
 
-        <!-- ③ 自定义模型拉取 -->
-        <div class="form-group"><label>自定义模型</label>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <div class="form-group">
+          <label for="cfg-custom-model">自定义模型</label>
+          <div class="inline-actions">
             <input id="cfg-custom-model" style="flex:1;" placeholder="填写准确名称，如 qwen3.5:0.6b / gemma3:4b">
-            <button class="btn btn-ghost btn-sm" id="custom-pull-btn" onclick="pullCustomModel()"><svg class="ic"><use href="#i-download"/></svg> 拉取</button>
+            <button class="btn btn-ghost btn-sm" id="custom-pull-btn" onclick="pullCustomModel()">
+              <svg class="ic"><use href="#i-download"/></svg> 拉取
+            </button>
           </div>
           <div class="hint">名称须与 Ollama 仓库<b>完全一致</b>（含冒号后的尺寸）。拉取完成后到上方「使用模型」选中它并保存</div>
         </div>
 
-        <!-- ④ 拉取进度（推荐/自定义拉取共用；启动自检时也会显示） -->
         <div class="form-group" id="pull-progress-group" style="display:none;">
           <label>拉取进度 <span id="pull-model-name" style="color:var(--accent);"></span></label>
           <div class="pull-bar"><div class="pull-bar-fill" id="pull-fill"></div></div>
           <div class="pull-text" id="pull-text"></div>
         </div>
+      </div>
 
-        <div class="form-group"><label>CPU 线程数</label><input id="cfg-num_thread" placeholder="4"></div>
+      <div class="card">
+        <h3 class="section-title"><svg class="ic"><use href="#i-cpu"/></svg> 运行资源</h3>
+        <div class="form-group" style="margin-bottom:0;">
+          <label for="cfg-num_thread">CPU 线程数 <span class="field-var">num_thread</span></label>
+          <input id="cfg-num_thread" placeholder="4">
+        </div>
+      </div>
+    </div>
 
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin:20px 0 12px;flex-wrap:wrap;">
-          <h3 style="font-size:14px;margin:0;">📡 推送配置</h3>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button class="btn btn-ghost btn-sm" onclick="openDeviceModal()"><svg class="ic"><use href="#i-plus"/></svg> 添加设备</button>
-            <button class="btn btn-ghost btn-sm" onclick="openCloudModal()"><svg class="ic"><use href="#i-download"/></svg> 从云端获取</button>
+    <div class="cfg-panel" data-cfg-panel="device">
+      <div class="card">
+        <div class="card-head">
+          <h3><svg class="ic"><use href="#i-signal"/></svg> 推送设备</h3>
+          <div class="inline-actions">
+            <button class="btn btn-ghost btn-sm" onclick="openDeviceModal()">
+              <svg class="ic"><use href="#i-plus"/></svg> 添加设备
+            </button>
+            <button class="btn btn-ghost btn-sm" onclick="openCloudModal()">
+              <svg class="ic"><use href="#i-cloud"/></svg> 从云端获取
+            </button>
           </div>
         </div>
-        <div id="device-list" class="model-list"><div class="hint">加载中…</div></div>
+        <div id="device-list" class="device-list"><div class="hint">加载中…</div></div>
         <div class="hint">支持多台 ZecTrix Note4；第一台设备为默认设备，未指定设备时推送到默认设备</div>
+      </div>
+    </div>
 
-        <h3 style="font-size:14px;margin:20px 0 16px;">🎯 评分</h3>
+    <div class="cfg-panel" data-cfg-panel="scoring">
+      <div class="card">
+        <h3 class="section-title"><svg class="ic"><use href="#i-chart"/></svg> 评分策略</h3>
         <div class="form-row">
-          <div class="form-group"><label>最低分阈值</label><input id="cfg-min_score" placeholder="0"></div>
-          <div class="form-group"><label>衰减系数</label><input id="cfg-decay" placeholder="0.15"></div>
+          <div class="form-group">
+            <label for="cfg-min_score">最低分阈值 <span class="field-var">min_score_threshold</span></label>
+            <input id="cfg-min_score" placeholder="0">
+          </div>
+          <div class="form-group">
+            <label for="cfg-decay">衰减系数 <span class="field-var">decay_factor</span></label>
+            <input id="cfg-decay" placeholder="0.15">
+          </div>
         </div>
+      </div>
+    </div>
 
-        <div style="margin-top:20px;display:flex;gap:12px;">
-          <button class="btn btn-primary" onclick="saveConfig()">💾 保存配置</button>
-          <button class="btn btn-ghost" onclick="loadConfig()"><svg class="ic"><use href="#i-refresh"/></svg> 重载</button>
-        </div>
+    <div id="config-savebar" class="config-savebar">
+      <div class="savebar-text">有未保存的修改</div>
+      <div class="savebar-actions">
+        <button class="btn btn-ghost" onclick="resetConfig()">
+          <svg class="ic"><use href="#i-refresh"/></svg> 重置
+        </button>
+        <button class="btn btn-primary" onclick="saveConfig()">
+          <svg class="ic"><use href="#i-save"/></svg> 保存配置
+        </button>
+      </div>
     </div>
   </div>
 
-  <!-- ===== 日志页 ===== -->
+  <!-- ===== 日志 ===== -->
   <div id="page-logs" class="page">
-    <div class="header" style="display:flex;justify-content:space-between;align-items:center;">
+    <div class="page-header">
       <div>
         <h2><svg class="ic"><use href="#i-file"/></svg> 运行日志</h2>
         <p>最近 200 行日志</p>
       </div>
-      <button class="btn btn-ghost btn-sm" onclick="loadLogs()"><svg class="ic"><use href="#i-refresh"/></svg> 刷新</button>
+      <div class="header-actions">
+        <button class="btn btn-ghost btn-sm" onclick="loadLogs()">
+          <svg class="ic"><use href="#i-refresh"/></svg> 刷新
+        </button>
+      </div>
     </div>
+
+    <div class="card log-toolbar">
+      <div class="search-field">
+        <svg class="ic"><use href="#i-search"/></svg>
+        <input id="log-search" type="text" placeholder="搜索日志" oninput="renderLogLines()">
+      </div>
+      <select id="log-level" onchange="renderLogLines()">
+        <option value="">全部级别</option>
+        <option value="error">错误</option>
+        <option value="warn">警告</option>
+        <option value="info">信息</option>
+        <option value="debug">调试</option>
+      </select>
+      <label class="check-row">
+        <input type="checkbox" id="log-auto" checked onchange="toggleLogAutoRefresh(this)">
+        自动刷新
+      </label>
+      <button class="btn btn-ghost btn-sm" onclick="copyLogs()">
+        <svg class="ic"><use href="#i-copy"/></svg> 复制
+      </button>
+    </div>
+
     <div class="log-container" id="log-container">
       <div class="loading"><div class="spinner"></div>加载日志中...</div>
     </div>
   </div>
 
-  <!-- ===== 已评分照片页 ===== -->
+  <!-- ===== 已评分 ===== -->
   <div id="page-gallery" class="page">
-    <div class="header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+    <div class="page-header">
       <div>
         <h2><svg class="ic"><use href="#i-image"/></svg> 已评分照片</h2>
         <p id="gallery-total">加载中...</p>
       </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-        <input id="gallery-search" type="text" placeholder="🔍 搜索文件名/描述/标签"
-               style="width:180px;background:var(--bg);border:1px solid var(--border);color:var(--text);padding:6px 10px;border-radius:6px;font-size:13px;outline:none;"
-               onkeydown="if(event.key==='Enter'){loadGallery();}">
-        <select id="gallery-sort" class="btn btn-ghost" style="padding:6px 10px;font-size:13px;" onchange="loadGallery()">
-          <option value="scored_at_desc">最新评分</option>
-          <option value="score_desc">评分最高</option>
-          <option value="score_asc">评分最低</option>
-          <option value="date_desc">拍摄日期最新</option>
-          <option value="date_asc">拍摄日期最早</option>
-        </select>
-        <select id="gallery-scene" class="btn btn-ghost" style="padding:6px 10px;font-size:13px;" onchange="loadGallery()">
-          <option value="">全部场景</option>
-        </select>
-        <input id="gallery-min-score" type="number" min="0" max="10" step="0.5" placeholder="最低分"
-               style="width:80px;background:var(--bg);border:1px solid var(--border);color:var(--text);padding:6px 10px;border-radius:6px;font-size:13px;" onchange="loadGallery()">
-      </div>
     </div>
-    <div id="gallery-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px;margin-top:16px;">
+
+    <div class="card gallery-toolbar">
+      <div class="search-field">
+        <svg class="ic"><use href="#i-search"/></svg>
+        <input id="gallery-search" type="text" placeholder="搜索文件名 / 描述 / 标签"
+               onkeydown="if(event.key==='Enter'){loadGallery();}">
+      </div>
+      <select id="gallery-sort" onchange="loadGallery()">
+        <option value="scored_at_desc">最新评分</option>
+        <option value="score_desc">评分最高</option>
+        <option value="score_asc">评分最低</option>
+        <option value="date_desc">拍摄日期最新</option>
+        <option value="date_asc">拍摄日期最早</option>
+      </select>
+      <select id="gallery-scene" onchange="loadGallery()">
+        <option value="">全部场景</option>
+      </select>
+      <input id="gallery-min-score" class="score-input" type="number" min="0" max="10" step="0.5"
+             placeholder="最低分" onchange="loadGallery()">
+    </div>
+
+    <div id="gallery-grid" class="gallery-grid">
       <div class="loading" style="grid-column:1/-1;"><div class="spinner"></div>加载中...</div>
     </div>
-    <div id="gallery-more" style="text-align:center;margin-top:16px;display:none;">
+    <div id="gallery-more" class="gallery-more" style="display:none;">
       <button class="btn btn-ghost" onclick="loadGalleryMore()">加载更多</button>
     </div>
   </div>
 
-  <!-- ===== 操作页 ===== -->
+  <!-- ===== 操作 ===== -->
   <div id="page-actions" class="page">
-    <div class="header">
-      <h2><svg class="ic"><use href="#i-sliders"/></svg> 快速操作</h2>
-      <p>执行常用操作，结果会显示在下方 <span id="pending-badge" style="display:none;color:var(--yellow);font-weight:600;">加载中...</span></p>
+    <div class="page-header">
+      <div>
+        <h2><svg class="ic"><use href="#i-sliders"/></svg> 快速操作</h2>
+        <p>执行常用操作，结果会显示在下方 <span id="pending-badge" style="display:none;color:var(--yellow);font-weight:600;">加载中...</span></p>
+      </div>
     </div>
+
     <div class="action-grid" id="action-grid">
+      <div class="action-group-title">评分</div>
       <div class="action-card">
-        <div class="info"><h4><svg class="ic"><use href="#i-image"/></svg>AI 评分（全量）</h4><p>处理所有待评分照片，支持实时进度</p></div>
-        <button class="btn btn-primary btn-sm" onclick="runLongTask('score_auto')">执行</button>
+        <div class="info">
+          <h4><svg class="ic"><use href="#i-image"/></svg> AI 评分（全量）</h4>
+          <p>处理所有待评分照片，支持实时进度</p>
+        </div>
+        <button class="btn btn-primary btn-sm" onclick="runLongTask('score_auto', this)">执行</button>
       </div>
       <div class="action-card">
-        <div class="info"><h4><svg class="ic"><use href="#i-chart"/></svg>查看统计</h4><p>评分进度与状态</p></div>
-        <button class="btn btn-ghost btn-sm" onclick="runAction('score_stats')">执行</button>
+        <div class="info">
+          <h4><svg class="ic"><use href="#i-chart"/></svg> 查看统计</h4>
+          <p>评分进度与状态</p>
+        </div>
+        <button class="btn btn-ghost btn-sm" onclick="runAction('score_stats', this)">执行</button>
       </div>
       <div class="action-card">
-        <div class="info"><h4><svg class="ic"><use href="#i-trophy"/></svg>高分照片</h4><p>Top 10 评分最高的照片</p></div>
-        <button class="btn btn-ghost btn-sm" onclick="runAction('score_top')">执行</button>
+        <div class="info">
+          <h4><svg class="ic"><use href="#i-trophy"/></svg> 高分照片</h4>
+          <p>Top 10 评分最高的照片</p>
+        </div>
+        <button class="btn btn-ghost btn-sm" onclick="runAction('score_top', this)">执行</button>
       </div>
       <div class="action-card">
-        <div class="info"><h4><svg class="ic"><use href="#i-hourglass"/></svg>增量评分</h4><p>处理新增照片，支持实时进度</p></div>
-        <button class="btn btn-primary btn-sm" onclick="runLongTask('score_run')">执行</button>
+        <div class="info">
+          <h4><svg class="ic"><use href="#i-hourglass"/></svg> 增量评分</h4>
+          <p>处理新增照片，支持实时进度</p>
+        </div>
+        <button class="btn btn-primary btn-sm" onclick="runLongTask('score_run', this)">执行</button>
+      </div>
+
+      <div class="action-group-title">选片推送</div>
+      <div class="action-card">
+        <div class="info">
+          <h4><svg class="ic"><use href="#i-target"/></svg> 选片预览</h4>
+          <p>仅选片，不推送</p>
+        </div>
+        <button class="btn btn-ghost btn-sm" onclick="runAction('push_select', this)">执行</button>
+      </div>
+
+      <div class="action-group-title">维护</div>
+      <div class="action-card">
+        <div class="info">
+          <h4><svg class="ic"><use href="#i-rotate"/></svg> 重试失败</h4>
+          <p>重新处理评分失败的照片</p>
+        </div>
+        <button class="btn btn-danger btn-sm" onclick="runLongTask('retry', this)">执行</button>
       </div>
       <div class="action-card">
-        <div class="info"><h4><svg class="ic"><use href="#i-target"/></svg>选片预览</h4><p>仅选片，不推送</p></div>
-        <button class="btn btn-ghost btn-sm" onclick="runAction('push_select')">执行</button>
+        <div class="info">
+          <h4><svg class="ic"><use href="#i-refresh"/></svg> 补评语义字段</h4>
+          <p>给老照片补上「主体 / 景别 / 回忆价值」</p>
+        </div>
+        <button class="btn btn-primary btn-sm" onclick="runLongTask('rescore', this)">执行</button>
       </div>
       <div class="action-card">
-        <div class="info"><h4><svg class="ic"><use href="#i-rotate"/></svg>重试失败</h4><p>重新处理评分失败的照片</p></div>
-        <button class="btn btn-danger btn-sm" onclick="runLongTask('retry')">执行</button>
+        <div class="info">
+          <h4><svg class="ic"><use href="#i-database"/></svg> 建立索引</h4>
+          <p>扫描照片目录，生成索引文件</p>
+        </div>
+        <button class="btn btn-ghost btn-sm" onclick="runLongTask('build_index', this)">执行</button>
       </div>
-      <div class="action-card">
-        <div class="info"><h4><svg class="ic"><use href="#i-refresh"/></svg>补评语义字段</h4><p>给老照片补上「主体/景别/回忆价值」</p></div>
-        <button class="btn btn-primary btn-sm" onclick="runLongTask('rescore')">执行</button>
-      </div>
-      <div class="action-card">
-        <div class="info"><h4><svg class="ic"><use href="#i-database"/></svg>建立索引</h4><p>扫描照片目录，生成索引文件</p></div>
-        <button class="btn btn-ghost btn-sm" onclick="runLongTask('build_index')">执行</button>
-      </div>
-</div>
-    <div class="log-container" id="action-result" style="margin-top:16px;display:none;">
-      <div style="font-size:11px;color:var(--muted);margin-bottom:8px;">执行结果：</div>
     </div>
+
+    <div class="action-result" id="action-result"></div>
   </div>
 
-  <!-- ===== 关于页 ===== -->
+  <!-- ===== 关于 ===== -->
   <div id="page-about" class="page">
-    <div class="header" style="display:flex;justify-content:space-between;align-items:center;">
+    <div class="page-header">
       <div>
         <h2><svg class="ic"><use href="#i-info"/></svg> 关于 Memoir</h2>
         <p>版本状态与运行信息</p>
       </div>
-      <button class="btn btn-ghost" onclick="loadAbout()"><svg class="ic"><use href="#i-refresh"/></svg> 刷新</button>
+      <div class="header-actions">
+        <button class="btn btn-ghost" onclick="loadAbout()">
+          <svg class="ic"><use href="#i-refresh"/></svg> 刷新
+        </button>
+      </div>
     </div>
 
-    <!-- 版本状态 -->
-    <div class="card" style="margin-bottom:16px;display:flex;align-items:center;gap:20px;flex-wrap:wrap;">
-      <div style="display:flex;align-items:center;gap:12px;">
-        <svg class="ic ic-lg" style="color:var(--accent);filter:drop-shadow(0 0 8px rgba(0,255,157,.5));"><use href="#i-camera"/></svg>
+    <div class="card" style="margin-bottom:16px;">
+      <div class="about-version">
+        <div class="about-mark"><svg class="ic"><use href="#i-camera"/></svg></div>
         <div>
           <div class="label">当前版本</div>
-          <div class="value" style="font-size:22px;font-family:var(--font-tech);" id="about-version">v?</div>
+          <div class="value" style="font-size:22px;" id="about-version">v?</div>
         </div>
+        <div style="flex:1;min-width:200px;">
+          <div class="label">更新状态</div>
+          <div id="about-update-badge" class="update-badge muted">检查中...</div>
+        </div>
+        <div class="muted-text" id="about-checked-at"></div>
       </div>
-      <div style="flex:1;min-width:200px;">
-        <div class="label">更新状态</div>
-        <div style="font-size:13px;margin-top:6px;" id="about-update-badge">检查中...</div>
-      </div>
-      <div style="font-size:11px;color:var(--muted);" id="about-checked-at"></div>
     </div>
 
-    <!-- 项目简介 -->
     <div class="card" style="margin-bottom:16px;">
       <div class="label">项目简介</div>
-      <p style="font-size:13px;line-height:1.7;margin-top:8px;" id="about-desc">-</p>
-      <div style="display:flex;gap:16px;flex-wrap:wrap;margin-top:12px;font-size:12px;" id="about-links"></div>
-      <div style="font-size:11px;color:var(--muted);margin-top:10px;" id="about-license"></div>
+      <p class="about-desc" id="about-desc">-</p>
+      <div class="about-links" id="about-links"></div>
+      <div class="muted-text" style="margin-top:10px;" id="about-license"></div>
     </div>
 
-    <!-- 运行环境 -->
     <div class="label" style="margin-bottom:8px;">运行环境</div>
     <div class="grid" style="margin-bottom:16px;" id="about-env-grid">
       <div class="card"><div class="label">运行方式</div><div class="value" style="font-size:16px;" id="about-env-mode">-</div></div>
@@ -1370,7 +673,6 @@ document.addEventListener('DOMContentLoaded', () => {
       <div class="card"><div class="label">已运行时长</div><div class="value" style="font-size:16px;" id="about-env-uptime">-</div></div>
     </div>
 
-    <!-- 数据概览 -->
     <div class="label" style="margin-bottom:8px;">数据概览</div>
     <div class="grid">
       <div class="card"><div class="label">索引照片</div><div class="value" style="font-size:16px;" id="about-stat-index">-</div></div>
@@ -1381,25 +683,170 @@ document.addEventListener('DOMContentLoaded', () => {
   </div>
 
 </div>
+
+<!-- ===== 首次设置向导 ===== -->
+<div id="setup-overlay" class="setup-overlay" style="display:none;">
+  <div class="setup-wrap">
+    <div class="setup-header">
+      <div class="setup-brand"><svg class="ic"><use href="#i-camera"/></svg></div>
+      <h1>欢迎使用 Memoir</h1>
+      <p>ZecTrix Note4 岁月史书推送系统</p>
+      <p class="setup-sub">首次启动，请完成以下初始化配置</p>
+    </div>
+
+    <div class="setup-steps">
+      <div class="setup-step active" data-step="1">1. 照片目录</div>
+      <div class="setup-step" data-step="2">2. AI 服务</div>
+      <div class="setup-step" data-step="3">3. 推送配置</div>
+      <div class="setup-step" data-step="4">4. 确认启动</div>
+    </div>
+
+    <div id="setup-step-1" class="setup-content active">
+      <div class="card">
+        <h3><svg class="ic"><use href="#i-camera"/></svg> 照片目录配置</h3>
+        <p class="lead">选择存储照片的目录，系统将扫描此目录建立索引</p>
+
+        <div class="form-group">
+          <label for="setup-photo-dir">照片目录路径</label>
+          <div class="inline-actions">
+            <input id="setup-photo-dir" style="flex:1;" placeholder="例如: /photos 或 D:\Photos">
+            <button class="btn btn-ghost btn-sm" onclick="setupAutoDetect()">
+              <svg class="ic"><use href="#i-search"/></svg> 自动检测
+            </button>
+          </div>
+          <div id="setup-photo-hint" class="hint">正在检测环境变量...</div>
+        </div>
+
+        <div id="setup-env-photo" class="setup-env-badge" style="display:none;">
+          <span class="env-icon"><svg class="ic"><use href="#i-file"/></svg></span>
+          <span>检测到环境变量 PHOTO_DIR: <code id="setup-env-photo-val"></code></span>
+          <button class="btn btn-ghost btn-sm" onclick="useEnvPhotoDir()">使用此值</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="setup-step-2" class="setup-content" style="display:none;">
+      <div class="card">
+        <h3><svg class="ic"><use href="#i-zap"/></svg> AI 服务配置</h3>
+        <p class="lead">配置 Ollama 服务用于照片智能评分</p>
+
+        <div class="form-group">
+          <label for="setup-ollama-url">Ollama 服务地址</label>
+          <input id="setup-ollama-url" placeholder="http://localhost:11434">
+          <div id="setup-env-ollama" class="setup-env-badge" style="display:none;margin-top:6px;">
+            <span class="env-icon"><svg class="ic"><use href="#i-file"/></svg></span>
+            <span>环境变量: <code id="setup-env-ollama-val"></code></span>
+            <button class="btn btn-ghost btn-sm" onclick="useEnvOllamaUrl()">使用</button>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="setup-ollama-model">AI 模型</label>
+          <div class="inline-actions">
+            <select id="setup-ollama-model" style="flex:1;">
+              <option value="">请先配置 Ollama 地址</option>
+            </select>
+            <button class="btn btn-ghost btn-sm" onclick="setupLoadModels()">
+              <svg class="ic"><use href="#i-refresh"/></svg> 刷新
+            </button>
+          </div>
+          <div id="setup-ollama-status" style="font-size:11px;margin-top:6px;"></div>
+        </div>
+
+        <div id="setup-env-model" class="setup-env-badge" style="display:none;">
+          <span class="env-icon"><svg class="ic"><use href="#i-file"/></svg></span>
+          <span>环境变量 OLLAMA_MODEL: <code id="setup-env-model-val"></code></span>
+          <button class="btn btn-ghost btn-sm" onclick="useEnvModel()">使用</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="setup-step-3" class="setup-content" style="display:none;">
+      <div class="card">
+        <h3><svg class="ic"><use href="#i-signal"/></svg> 推送设备配置</h3>
+        <p class="lead">配置 ZecTrix Note4 设备推送参数（可选，稍后配置）</p>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="setup-device-mac">设备 MAC 地址</label>
+            <input id="setup-device-mac" placeholder="xx:xx:xx:xx:xx:xx">
+          </div>
+          <div class="form-group">
+            <label for="setup-api-key">API Key</label>
+            <input id="setup-api-key" type="password" placeholder="输入 API Key">
+          </div>
+        </div>
+
+        <div id="setup-env-push" class="setup-env-badge" style="display:none;">
+          <span class="env-icon"><svg class="ic"><use href="#i-file"/></svg></span>
+          <span>检测到环境变量: API_KEY, DEVICE_MAC</span>
+          <button class="btn btn-ghost btn-sm" onclick="useEnvPushConfig()">使用</button>
+        </div>
+
+        <div class="setup-note">推送配置可以稍后在「配置」页面中修改</div>
+      </div>
+    </div>
+
+    <div id="setup-step-4" class="setup-content" style="display:none;">
+      <div class="card">
+        <h3><svg class="ic"><use href="#i-check"/></svg> 确认配置</h3>
+        <p class="lead">请确认以下配置信息</p>
+
+        <div id="setup-summary" class="setup-summary"></div>
+
+        <div style="margin-top:20px;">
+          <label class="setup-check">
+            <input type="checkbox" id="setup-build-index" checked>
+            <span>
+              <span class="setup-check-title"><svg class="ic"><use href="#i-database"/></svg> 建立照片索引</span>
+              <span class="setup-check-desc">扫描照片目录，生成索引文件</span>
+            </span>
+          </label>
+          <label class="setup-check" style="margin-bottom:0;">
+            <input type="checkbox" id="setup-create-tasks" checked>
+            <span>
+              <span class="setup-check-title"><svg class="ic"><use href="#i-clock"/></svg> 创建定时任务</span>
+              <span class="setup-check-desc">每天凌晨 3 点自动评分 | 每天早 8 点自动推送</span>
+            </span>
+          </label>
+        </div>
+      </div>
+    </div>
+
+    <div id="setup-errors" class="setup-errors"></div>
+
+    <div class="setup-actions">
+      <button id="setup-prev-btn" class="btn btn-ghost btn-prev" onclick="setupPrev()" disabled>上一步</button>
+      <button id="setup-next-btn" class="btn btn-primary btn-next" onclick="setupNext()">下一步</button>
+    </div>
+  </div>
 </div>
 
-<!-- 任务编辑模态框 -->
+<!-- ===== 任务编辑弹窗 ===== -->
 <div class="modal-overlay" id="task-modal">
   <div class="modal">
-    <h3 id="task-modal-title">📝 新建定时任务</h3>
+    <h3 id="task-modal-title">新建定时任务</h3>
     <input type="hidden" id="task-edit-id">
-    <div class="form-group"><label>任务名称</label><input id="task-name" placeholder="例如：每日增量评分"></div>
-    <div class="form-group"><label>描述</label><input id="task-desc" placeholder="简要描述任务目的"></div>
-    <div class="form-group"><label>执行操作</label>
+    <div class="form-group">
+      <label for="task-name">任务名称</label>
+      <input id="task-name" placeholder="例如：每日增量评分">
+    </div>
+    <div class="form-group">
+      <label for="task-desc">描述</label>
+      <input id="task-desc" placeholder="简要描述任务目的">
+    </div>
+    <div class="form-group">
+      <label for="task-action">执行操作</label>
       <select id="task-action" onchange="toggleTaskDeviceField()"></select>
     </div>
     <div class="form-group" id="task-device-group" style="display:none;">
-      <label>推送设备</label>
+      <label for="task-device">推送设备</label>
       <select id="task-device">
         <option value="">默认设备</option>
       </select>
     </div>
-    <div class="form-group"><label>调度类型</label>
+    <div class="form-group">
+      <label for="task-schedule-type">调度类型</label>
       <select id="task-schedule-type" onchange="toggleScheduleFields()">
         <option value="cron">Cron 表达式</option>
         <option value="interval">间隔（秒）</option>
@@ -1407,65 +854,99 @@ document.addEventListener('DOMContentLoaded', () => {
       </select>
     </div>
     <div id="task-cron-group" class="form-group">
-      <label>Cron 表达式 <span style="font-size:10px;color:var(--muted);">(分 时 日 月 周)</span></label>
+      <label for="task-cron">Cron 表达式 <span class="field-var">分 时 日 月 周</span></label>
       <input id="task-cron" placeholder="0 6 * * *">
-      <div style="font-size:10px;color:var(--muted);margin-top:4px;">
-        常用: <code style="color:var(--accent);cursor:pointer;" onclick="fillCron('0 8 * * *')">0 8 * * *</code> 每日8点
-        <code style="color:var(--accent);cursor:pointer;margin-left:4px;" onclick="fillCron('0 3 * * *')">0 3 * * *</code> 每日3点
-        <code style="color:var(--accent);cursor:pointer;margin-left:4px;" onclick="fillCron('*/30 * * * *')">*/30 * * * *</code> 每30分钟
+      <div class="hint">
+        常用：
+        <code class="cron-chip" onclick="fillCron('0 8 * * *')">0 8 * * *</code> 每日 8 点
+        <code class="cron-chip" onclick="fillCron('0 3 * * *')">0 3 * * *</code> 每日 3 点
+        <code class="cron-chip" onclick="fillCron('*/30 * * * *')">*/30 * * * *</code> 每 30 分钟
       </div>
     </div>
     <div id="task-interval-group" class="form-group" style="display:none;">
-      <label>间隔时间（秒）</label>
+      <label for="task-interval">间隔时间（秒）</label>
       <input id="task-interval" placeholder="86400" value="86400">
-      <div style="font-size:10px;color:var(--muted);margin-top:4px;">
-        3600=1小时, 21600=6小时, 43200=12小时, 86400=24小时
-      </div>
+      <div class="hint">3600 = 1 小时，21600 = 6 小时，43200 = 12 小时，86400 = 24 小时</div>
     </div>
     <div id="task-once-group" class="form-group" style="display:none;">
-      <label>执行时间</label>
+      <label for="task-run-at">执行时间</label>
       <input id="task-run-at" type="datetime-local">
     </div>
     <div class="btn-bar">
       <button class="btn btn-ghost" onclick="closeTaskModal()">取消</button>
-      <button class="btn btn-primary" onclick="saveTask()">💾 保存</button>
+      <button class="btn btn-primary" onclick="saveTask()">
+        <svg class="ic"><use href="#i-save"/></svg> 保存
+      </button>
     </div>
   </div>
 </div>
 
-<!-- 设备添加/编辑模态框 -->
+<!-- ===== 设备添加 / 编辑弹窗 ===== -->
 <div class="modal-overlay" id="device-modal">
   <div class="modal">
-    <h3 id="device-modal-title">📝 添加设备</h3>
+    <h3 id="device-modal-title">添加设备</h3>
     <input type="hidden" id="device-edit-original">
-    <div class="form-group"><label>名称</label><input id="device-name" placeholder="例如：客厅 Note4"></div>
-    <div class="form-group"><label>设备 MAC</label><input id="device-mac" placeholder="xx:xx:xx:xx:xx:xx"></div>
-    <div class="form-group"><label>API Key</label><input id="device-api-key" type="password" placeholder="输入 API Key"></div>
-    <div class="form-group"><label>API 地址</label><input id="device-api-base" placeholder="https://cloud.zectrix.com/open/v1/devices"></div>
+    <div class="form-group">
+      <label for="device-name">名称</label>
+      <input id="device-name" placeholder="例如：客厅 Note4">
+    </div>
+    <div class="form-group">
+      <label for="device-mac">设备 MAC</label>
+      <input id="device-mac" placeholder="xx:xx:xx:xx:xx:xx">
+    </div>
+    <div class="form-group">
+      <label for="device-api-key">API Key</label>
+      <input id="device-api-key" type="password" placeholder="输入 API Key">
+    </div>
+    <div class="form-group">
+      <label for="device-api-base">API 地址</label>
+      <input id="device-api-base" placeholder="https://cloud.zectrix.com/open/v1/devices">
+    </div>
     <div class="form-row">
-      <div class="form-group"><label>页面 ID (1-5)</label><input id="device-page-id" type="number" min="1" max="5" value="1"></div>
-      <div class="form-group"><label>抖动 (dither)</label>
-        <label style="display:flex;align-items:center;gap:8px;text-transform:none;letter-spacing:0;font-family:inherit;font-size:13px;color:var(--text);cursor:pointer;padding-top:8px;">
-          <input id="device-dither" type="checkbox" checked style="width:auto;">
+      <div class="form-group">
+        <label for="device-page-id">页面 ID (1-5)</label>
+        <input id="device-page-id" type="number" min="1" max="5" value="1">
+      </div>
+      <div class="form-group">
+        <label>抖动 (dither)</label>
+        <label class="check-row" style="padding-top:8px;">
+          <input id="device-dither" type="checkbox" checked>
           <span>启用抖动</span>
         </label>
       </div>
     </div>
+    <div class="form-group">
+      <label for="device-bit-depth">显示模式 <span class="field-var">bit_depth</span></label>
+      <select id="device-bit-depth">
+        <option value="1">黑白（1-bit，默认）</option>
+        <option value="4">16 灰阶（4-bit，需固件 ≥3.7.9）</option>
+      </select>
+    </div>
     <div class="btn-bar">
       <button class="btn btn-ghost" onclick="closeDeviceModal()">取消</button>
-      <button class="btn btn-primary" onclick="saveDevice()">💾 保存</button>
+      <button class="btn btn-primary" onclick="saveDevice()">
+        <svg class="ic"><use href="#i-save"/></svg> 保存
+      </button>
     </div>
   </div>
 </div>
 
-<!-- 从云端获取设备模态框 -->
+<!-- ===== 云端设备弹窗 ===== -->
 <div class="modal-overlay" id="cloud-modal">
   <div class="modal">
-    <h3>☁️ 从云端获取设备</h3>
-    <div class="form-group"><label>API Key</label><input id="cloud-api-key" type="password" placeholder="zt_xxx"></div>
-    <div class="form-group"><label>API 地址</label><input id="cloud-api-base" value="https://cloud.zectrix.com/open/v1/devices"></div>
+    <h3><svg class="ic"><use href="#i-cloud"/></svg> 从云端获取设备</h3>
+    <div class="form-group">
+      <label for="cloud-api-key">API Key</label>
+      <input id="cloud-api-key" type="password" placeholder="zt_xxx">
+    </div>
+    <div class="form-group">
+      <label for="cloud-api-base">API 地址</label>
+      <input id="cloud-api-base" value="https://cloud.zectrix.com/open/v1/devices">
+    </div>
     <div style="display:flex;justify-content:flex-end;">
-      <button class="btn btn-primary btn-sm" id="cloud-fetch-btn" onclick="fetchCloudDevices()"><svg class="ic"><use href="#i-refresh"/></svg> 获取设备</button>
+      <button class="btn btn-primary btn-sm" id="cloud-fetch-btn" onclick="fetchCloudDevices()">
+        <svg class="ic"><use href="#i-refresh"/></svg> 获取设备
+      </button>
     </div>
     <div id="cloud-device-list" class="model-list" style="margin-top:12px;">
       <div class="hint">输入 API Key 后点击「获取设备」</div>
@@ -1478,1377 +959,5 @@ document.addEventListener('DOMContentLoaded', () => {
 
 <div id="toast" class="toast"></div>
 
-<script>
-// ─── 页面切换 ───────────────────────────────────────────────────
-function switchPage(page) {
-  document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
-  document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
-  document.getElementById('page-' + page).classList.add('active');
-  document.querySelector(`[data-page="${page}"]`).classList.add('active');
-  
-  // 切到日志页开始自动刷新，离开时停止
-  if (page === 'logs') {
-    startLogPolling();
-  } else {
-    stopLogPolling();
-  }
-}
-
-// ─── Toast ──────────────────────────────────────────────────────
-function showToast(msg, type = 'success') {
-  const t = document.getElementById('toast');
-  t.textContent = msg; t.className = 'toast ' + type;
-  t.style.display = 'block';
-  setTimeout(() => { t.style.display = 'none'; }, 3000);
-}
-
-// ─── 关于页 ────────────────────────────────────────────────────
-function loadAbout() {
-  fetch('/api/about')
-    .then(r => r.json())
-    .then(d => {
-      document.getElementById('about-version').textContent = 'v' + d.version;
-      document.getElementById('about-desc').textContent = d.description || '-';
-      document.getElementById('about-license').textContent = '开源协议：' + (d.license || '-') + '，自由使用、修改与分发';
-
-      // 更新状态
-      const badge = document.getElementById('about-update-badge');
-      const upd = d.update || {};
-      if (upd.latest) {
-        if (upd.up_to_date) {
-          badge.textContent = '✅ 已是最新版本';
-          badge.style.color = 'var(--green)';
-        } else {
-          badge.textContent = `⬆️ 发现新版本 v${upd.latest}，建议前往 GitHub 更新`;
-          badge.style.color = 'var(--yellow)';
-        }
-        document.getElementById('about-checked-at').textContent =
-          '检查于 ' + (upd.checked_at || '');
-      } else {
-        badge.textContent = '⚪ 暂无法检查更新（设备可能未联网）';
-        badge.style.color = 'var(--muted)';
-        document.getElementById('about-checked-at').textContent = '';
-      }
-
-      // 链接
-      const links = document.getElementById('about-links');
-      links.innerHTML = (d.links || []).map(l =>
-        `<a href="${l.url}" target="_blank" rel="noopener" style="color:var(--accent);text-decoration:none;">🔗 ${l.label}</a>`
-      ).join('');
-
-      // 运行环境
-      const env = d.environment || {};
-      document.getElementById('about-env-mode').textContent = env.mode || '-';
-      document.getElementById('about-env-python').textContent = env.python_version ? 'Python ' + env.python_version : '-';
-      document.getElementById('about-env-os').textContent = env.os || '-';
-      document.getElementById('about-env-uptime').textContent = env.uptime || '-';
-
-      // 数据概览
-      const s = d.stats || {};
-      document.getElementById('about-stat-index').textContent = d.index_count ?? 0;
-      document.getElementById('about-stat-done').textContent = s.done ?? 0;
-      document.getElementById('about-stat-pending').textContent = s.pending ?? 0;
-      document.getElementById('about-stat-error').textContent = s.error ?? 0;
-    })
-    .catch(e => showToast('加载关于信息失败: ' + e.message, 'error'));
-}
-
-// ─── 面板数据 ──────────────────────────────────────────────────
-function loadDashboard() {
-  fetch('/api/stats')
-    .then(r => r.json())
-    .then(data => {
-      document.getElementById('dashboard-time').textContent = '更新于 ' + data.server_time;
-      document.getElementById('stat-total').textContent = data.stats.total;
-      document.getElementById('stat-index-total').textContent = data.index_count || 0;
-      document.getElementById('stat-done').textContent = data.stats.done;
-      const pct = data.stats.total > 0 ? (data.stats.done / data.stats.total * 100).toFixed(1) + '%' : '0%';
-      document.getElementById('stat-done-pct').textContent = '完成率 ' + pct;
-      document.getElementById('stat-pending').textContent = data.stats.pending;
-      document.getElementById('stat-error').textContent = data.stats.error;
-      document.getElementById('cfg-ollama-url').textContent = data.config.ollama_url;
-      // Ollama 状态指示
-      const odot = document.getElementById('ollama-status-dot');
-      const otext = document.getElementById('ollama-status-text');
-      const omodelInfo = document.getElementById('ollama-models-info');
-      if (data.ollama && data.ollama.running) {
-        const pull = data.pull || {};
-        if (pull.running) {
-          // 后台正在自动拉取模型（启动自检或手动触发）→ 显示实时进度
-          odot.style.background = 'var(--accent)';
-          otext.textContent = (pull.model || data.config.ollama_model) + ' ⬇️ 拉取中';
-          omodelInfo.textContent = (pull.progress || 0) + '% · ' + (pull.message || '正在拉取模型…');
-        } else {
-          // 绿勾表示「服务在线」，模型是否就绪要看 model_loaded（精确匹配模型名）
-          const modelReady = !!data.ollama.model_loaded;
-          odot.style.background = modelReady ? 'var(--green)' : 'var(--yellow)';
-          otext.textContent = data.config.ollama_model + (modelReady ? ' ✅' : ' ⚠️ 未安装');
-          omodelInfo.innerHTML = '已安装 ' + data.ollama.model_count + ' 个模型'
-            + (modelReady ? ''
-               : '，需拉取: <code>ollama pull ' + data.config.ollama_model + '</code>');
-        }
-      } else {
-        odot.style.background = 'var(--red)';
-        otext.textContent = 'Ollama 未连接';
-        omodelInfo.textContent = '请启动: ollama serve';
-      }
-      // 显示 CPU 线程信息
-      const nt = data.config.num_thread;
-      const cc = data.config.cpu_count;
-      if (nt === 0 || nt === '0') {
-        document.getElementById('cfg-thread-info').textContent = `CPU ${cc}核 | 自动检测中...`;
-      } else {
-        document.getElementById('cfg-thread-info').textContent = `CPU ${cc}核 | 使用 ${nt} 线程`;
-      }
-      document.getElementById('cfg-photo-dir').textContent = data.config.photo_dir;
-      document.getElementById('cfg-db-size').textContent = data.db_size_kb + ' KB';
-    })
-    .catch(e => { showToast('加载面板失败: ' + e.message, 'error'); });
-}
-
-// ─── 配置 ──────────────────────────────────────────────────────
-function loadConfig() {
-  fetch('/api/config')
-    .then(r => r.json())
-    .then(cfg => {
-      function v(path, def) {
-        let obj = cfg;
-        for (const k of path) { if (obj && typeof obj === 'object') obj = obj[k]; else return def; }
-        return obj !== undefined && obj !== null ? obj : def;
-      }
-      document.getElementById('cfg-photo_dir').value = v(['paths','photo_dir'], '');
-      document.getElementById('cfg-project_dir').value = v(['paths','project_dir'], '');
-      document.getElementById('cfg-index_file').value = v(['paths','index_file'], '');
-      document.getElementById('cfg-score_db').value = v(['paths','score_db'], '');
-      document.getElementById('cfg-font_file').value = v(['paths','font_file'], '');
-      document.getElementById('cfg-input-ollama-url').value = v(['ollama','base_url'], 'http://localhost:11434');
-      document.getElementById('cfg-ollama-timeout').value = v(['ollama','timeout'], 200);
-      document.getElementById('cfg-num_thread').value = v(['ollama','num_thread'], 4);
-      document.getElementById('cfg-min_score').value = v(['scoring','min_score_threshold'], 0);
-      document.getElementById('cfg-decay').value = v(['scoring','decay_factor'], 0.15);
-
-      // 设置当前模型（loadModels 已按 data.current 选中，这里仅兜底）
-      const currentModel = v(['ollama','model'], '');
-      const sel = document.getElementById('cfg-ollama-model');
-      const opt = Array.from(sel.options).find(o => o.value === currentModel);
-      if (opt) opt.selected = true;
-    })
-    .catch(e => { showToast('加载配置失败：' + e.message, 'error'); });
-  loadModels();
-  loadDeviceManager();
-}
-
-function saveConfig() {
-  const path = id => document.getElementById(id).value;
-  const num = id => parseInt(document.getElementById(id).value) || 0;
-  const cfg = {
-    paths: {
-      photo_dir: path('cfg-photo_dir'),
-      project_dir: path('cfg-project_dir'),
-      index_file: path('cfg-index_file'),
-      score_db: path('cfg-score_db'),
-      font_file: path('cfg-font_file')
-    },
-    ollama: {
-      base_url: path('cfg-input-ollama-url'),
-      model: document.getElementById('cfg-ollama-model').value,
-      timeout: num('cfg-ollama-timeout'),
-      num_thread: num('cfg-num_thread')
-    },
-    scoring: {
-      min_score_threshold: num('cfg-min_score'),
-      decay_factor: parseFloat(path('cfg-decay')) || 0.15
-    }
-  };
-
-  fetch('/api/config', { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify(cfg) })
-    .then(r => r.json())
-    .then(data => {
-      if (data.success) { showToast('✅ 配置已保存'); loadConfig(); }
-      else showToast('❌ ' + data.error, 'error');
-    })
-    .catch(e => showToast('保存失败', 'error'));
-}
-
-function loadModels() {
-  const sel = document.getElementById('cfg-ollama-model');
-  if (!sel) return;
-  fetch('/api/models')
-    .then(r => r.json())
-    .then(data => renderModels(data))
-    .catch(() => {
-      sel.innerHTML = '<option value="">连接 Ollama 失败</option>';
-      sel.disabled = false;
-      const rl = document.getElementById('rec-model-list');
-      if (rl) rl.innerHTML = '<div class="hint">⚠️ 连接 Ollama 失败，无法获取模型列表</div>';
-    });
-}
-
-// 渲染：使用模型下拉 + 推荐模型卡片 + 拉取进度（吃 /api/models 响应）
-function renderModels(data) {
-  const sel = document.getElementById('cfg-ollama-model');
-  const installed = data.models || [];
-  const list = installed.slice();
-  // 配置里的模型即使 Ollama 没列出（还没拉取/名称为空），也必须留在选项里，
-  // 否则点「保存配置」会把它静默替换成列表里的第一个模型
-  if (data.current && !list.includes(data.current)) list.push(data.current);
-  // 拉取期间每 3s 会重渲染：保留用户已手动选择的值，别打回配置值
-  const keep = list.includes(sel.value) ? sel.value : null;
-  sel.disabled = false;
-  if (list.length === 0) {
-    sel.innerHTML = '<option value="">无可用模型</option>';
-  } else {
-    const want = keep || data.current;
-    sel.innerHTML = list.map(m => {
-      const missing = !installed.includes(m) ? '（未安装）' : '';
-      return `<option value="${m}" ${m === want ? 'selected' : ''}>${m}${missing}</option>`;
-    }).join('');
-  }
-
-  // 推荐模型卡片：体积说明 + 安装状态 + 一键拉取
-  const rl = document.getElementById('rec-model-list');
-  if (rl && data.recommended) {
-    rl.innerHTML = data.recommended.map(m => {
-      const isInstalled = !!m.installed;
-      const isCurrent = m.name === data.current;
-      let state = '';
-      if (isCurrent) state = '<span class="mi-state cur">● 使用中</span>';
-      else if (isInstalled) state = '<span class="mi-state ok">✓ 已安装</span>';
-      const btn = (isInstalled && isCurrent) ? ''
-        : `<button class="btn btn-ghost btn-sm" onclick="pullModel('${m.name}')" ${data.pulling ? 'disabled' : ''}>
-             <svg class="ic"><use href="#i-download"/></svg>${isInstalled ? '重新拉取' : '拉取'}</button>`;
-      return `<div class="model-item">
-        <div class="mi-info">
-          <div class="mi-name">${m.name}${m.default ? '<span class="mi-badge">默认</span>' : ''}</div>
-          <div class="mi-desc">${m.size} · ${m.desc}</div>
-        </div>
-        <div class="mi-act">${state}${btn}</div>
-      </div>`;
-    }).join('');
-  }
-
-  // 拉取进度条（推荐 / 自定义 / 启动自检共用）
-  const pg = document.getElementById('pull-progress-group');
-  const cbtn = document.getElementById('custom-pull-btn');
-  if (cbtn) cbtn.disabled = !!data.pulling;
-  const info = data.pull_info || {};
-  if (pg) {
-    if (data.pulling || info.error) {
-      pg.style.display = '';
-      document.getElementById('pull-model-name').textContent = info.model || '';
-      document.getElementById('pull-fill').style.width = (data.pulling ? (info.progress || 0) : 100) + '%';
-      const pt = document.getElementById('pull-text');
-      if (info.error && !data.pulling) {
-        pt.className = 'pull-text err';
-        pt.textContent = '❌ ' + info.error;
-      } else {
-        pt.className = 'pull-text';
-        pt.textContent = `${info.progress || 0}% · ${info.message || ''}`;
-      }
-    } else {
-      pg.style.display = 'none';
-    }
-  }
-
-  // 拉取中：3s 轮询刷新进度；拉完自动刷新去掉（未安装）标记
-  if (data.pulling) setTimeout(loadModels, 3000);
-}
-
-// 拉取指定模型（推荐卡片按钮 / 自定义按钮共用）。
-// 后端后台线程执行，进度由上面的 3s 轮询展示。
-function pullModel(model) {
-  model = (model || '').trim();
-  if (!model) {
-    const inp = document.getElementById('cfg-custom-model');
-    model = inp ? inp.value.trim() : '';
-  }
-  if (!model) {
-    showToast('请先填写要拉取的模型名称', 'error');
-    return;
-  }
-  const btn = document.getElementById('custom-pull-btn');
-  if (btn) btn.disabled = true;
-  fetch('/api/models/pull', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({model: model})
-  })
-    .then(r => r.json())
-    .then(d => {
-      if (btn) btn.disabled = false;
-      showToast(d.message || '已触发拉取', d.success ? 'success' : 'error');
-      loadModels();   // 立即展示进度条，成功后内部继续轮询
-      const inp = document.getElementById('cfg-custom-model');
-      if (d.success && inp) inp.value = '';
-    })
-    .catch(() => {
-      if (btn) btn.disabled = false;
-      showToast('触发拉取失败', 'error');
-    });
-}
-
-// 自定义模型：填写准确名称后拉取
-function pullCustomModel() {
-  const inp = document.getElementById('cfg-custom-model');
-  const name = inp ? inp.value.trim() : '';
-  if (!name) {
-    showToast('请填写准确的模型名称（含冒号尺寸，如 qwen3.5:0.6b）', 'error');
-    if (inp) inp.focus();
-    return;
-  }
-  pullModel(name);
-}
-
-// ─── 日志 ──────────────────────────────────────────────────────
-function loadLogs() {
-  const container = document.getElementById('log-container');
-  const wasEmpty = container.innerHTML === '' || container.innerHTML.includes('暂无日志');
-  if (wasEmpty) {
-    container.innerHTML = '<div class="loading"><div class="spinner"></div>加载日志中...</div>';
-  }
-  fetch('/api/logs')
-    .then(r => r.json())
-    .then(data => {
-      if (data.logs) {
-        container.innerHTML = data.logs.split('\n').map(line =>
-          `<div class="log-line">${escapeHtml(line)}</div>`
-        ).join('');
-        container.scrollTop = 0; // 滚动到顶部，显示最新日志
-      } else {
-        container.innerHTML = '<div style="color:var(--muted);padding:20px;">暂无日志</div>';
-      }
-    })
-    .catch(() => {
-      container.innerHTML = '<div style="color:var(--red);padding:20px;">加载日志失败</div>';
-    });
-}
-
-// ─── 操作 ──────────────────────────────────────────────────────
-function runAction(action) {
-  const btn = event.target;
-  btn.disabled = true; btn.textContent = '⏳';
-
-  const resultDiv = document.getElementById('action-result');
-  resultDiv.style.display = 'block';
-  resultDiv.innerHTML = '<div style="font-size:11px;color:var(--muted);margin-bottom:8px;">执行中...</div>';
-
-  fetch('/api/action/' + action, { method: 'POST' })
-    .then(r => r.json())
-    .then(data => {
-      let output = '';
-      if (data.stdout) output += escapeHtml(data.stdout);
-      if (data.stderr) output += '\n<span style="color:var(--red)">' + escapeHtml(data.stderr) + '</span>';
-      if (!output) output = '<span style="color:var(--muted)">（无输出）</span>';
-      resultDiv.innerHTML = '<div style="font-size:11px;color:var(--muted);margin-bottom:8px;">执行结果：</div>' +
-        '<div class="log-container" style="max-height:400px;">' +
-        output.split('\n').map(l => '<div class="log-line">' + l + '</div>').join('') + '</div>';
-
-      if (data.success) showToast('✅ 执行成功');
-      else showToast('⚠️ 执行完毕（有错误）', 'error');
-      btn.disabled = false; btn.textContent = '执行';
-      loadDashboard();
-    })
-    .catch(e => {
-      resultDiv.innerHTML = '<span style="color:var(--red)">请求失败: ' + e.message + '</span>';
-      btn.disabled = false; btn.textContent = '执行';
-    });
-}
-
-function escapeHtml(str) {
-  const div = document.createElement('div');
-  div.textContent = str;
-  return div.innerHTML;
-}
-
-// ─── 实时进度监控 ──────────────────────────────────────────────
-let progressInterval = null;
-let currentPaused = false;   // 当前任务是否处于暂停态（由轮询同步）
-let currentRunning = false;  // 当前是否有任务在运行
-
-function runLongTask(action) {
-  const btn = event.target;
-  btn.disabled = true; btn.textContent = '⏳ 启动中...';
-  
-  fetch('/api/action/' + action, { method: 'POST' })
-    .then(r => r.json())
-    .then(data => {
-      btn.disabled = false; btn.textContent = '执行';
-      if (data.success) {
-        showToast('✅ ' + data.message);
-        showProgress(true);
-        startProgressPolling();
-        switchPage('dashboard');
-      } else {
-        showToast('❌ ' + (data.error || '启动失败'), 'error');
-      }
-    })
-    .catch(e => { btn.disabled = false; btn.textContent = '执行'; showToast('❌ ' + e.message, 'error'); });
-}
-
-function stopTask() {
-  fetch('/api/action/stop', { method: 'POST' })
-    .then(r => r.json())
-    .then(data => {
-      if (data.success) showToast('⏹️ 正在停止，保存断点后退出…');
-      else showToast('❌ ' + (data.message || '没有运行中的任务'), 'error');
-    });
-}
-
-function togglePauseTask() {
-  // 暂停 = 挂起进程树让出 CPU/GPU；继续 = 恢复运行
-  const url = currentPaused ? '/api/action/resume' : '/api/action/pause';
-  fetch(url, { method: 'POST' })
-    .then(r => r.json())
-    .then(d => {
-      if (d.success) showToast(currentPaused ? '▶️ 任务已继续' : '⏸️ 已暂停，系统资源已让出');
-      else showToast('❌ ' + (d.error || d.message || '操作失败'), 'error');
-    })
-    .catch(e => showToast('❌ ' + e.message, 'error'));
-}
-
-function setPauseButtonState(paused, running) {
-  document.querySelectorAll('#btn-pause-task, #trb-btn-pause').forEach(btn => {
-    if (!btn) return;
-    btn.style.display = running ? '' : 'none';
-    btn.innerHTML = paused ? '▶️ 继续' : '⏸️ 暂停';
-  });
-}
-
-function showProgress(visible) {
-  document.getElementById('progress-section').style.display = visible ? 'block' : 'none';
-}
-
-// 定时任务页顶部的运行中监控条
-function syncRunningBanner(p) {
-  const banner = document.getElementById('task-running-banner');
-  if (!banner) return;
-  if (p.running) {
-    banner.style.display = 'block';
-    document.getElementById('trb-icon').textContent = p.source === 'scheduled' ? '⏰' : '⚙️';
-    document.getElementById('trb-label').textContent = (p.source === 'scheduled' ? '[定时] ' : '') + (p.label || '任务执行中');
-    const st = document.getElementById('trb-status');
-    st.textContent = p.paused ? '⏸️ 已暂停' : '🔄 ' + (p.status_text || '运行中');
-    st.style.color = p.paused ? 'var(--yellow)' : 'var(--green)';
-    const percent = p.percent || 0;
-    document.getElementById('trb-bar').style.width = percent + '%';
-    document.getElementById('trb-percent').textContent = percent + '%';
-    const info = [];
-    if (p.total) info.push(`${p.current || 0}/${p.total} 张`);
-    info.push(p.elapsed_min ? `已用 ${Math.round(p.elapsed_min)} 分钟` : '启动中…');
-    if (p.remaining_min) info.push(`剩余约 ${Math.round(p.remaining_min)} 分钟`);
-    document.getElementById('trb-info').textContent = info.join(' · ');
-  } else {
-    banner.style.display = 'none';
-  }
-}
-
-function updateProgress(data) {
-  const p = data;
-  currentPaused = !!(p.paused && p.running);
-  currentRunning = !!p.running;
-  
-  // 进度条
-  document.getElementById('progress-bar').style.width = p.percent + '%';
-  
-  // 统计
-  document.getElementById('p-current').textContent = p.current || '-';
-  document.getElementById('p-total').textContent = p.total || '-';
-  document.getElementById('p-percent').textContent = p.percent ? p.percent + '%' : '-';
-  document.getElementById('p-avg').textContent = p.avg_time ? p.avg_time.toFixed(1) : '-';
-  document.getElementById('p-elapsed').textContent = p.elapsed_min ? p.elapsed_min.toFixed(1) : '-';
-  document.getElementById('p-remaining').textContent = p.remaining_min ? p.remaining_min.toFixed(0) : '-';
-  document.getElementById('p-success').textContent = p.success || 0;
-  document.getElementById('p-errors').textContent = p.errors || 0;
-  document.getElementById('p-last-photo').textContent = p.last_photo || '-';
-  
-  // 来源（定时任务触发时高亮显示）与标题
-  document.getElementById('progress-source-badge').style.display =
-    p.source === 'scheduled' ? 'inline' : 'none';
-  document.getElementById('progress-title').textContent =
-    (p.source === 'scheduled' ? '⏰ [定时] ' : '') + (p.label || '任务执行中');
-  setPauseButtonState(currentPaused, currentRunning);
-  syncRunningBanner(p);
-  
-  const statusEl = document.getElementById('progress-status');
-  if (p.running) {
-    if (p.paused) {
-      statusEl.textContent = '⏸️ 已暂停（资源已让出）';
-      statusEl.style.color = 'var(--yellow)';
-    } else {
-      statusEl.textContent = '🔄 ' + (p.status_text || '运行中');
-      statusEl.style.color = 'var(--green)';
-    }
-    document.querySelector('#action-grid .btn-primary').textContent = '⏳';
-  } else {
-    const interrupted = p.interrupted;
-    if (interrupted) {
-      statusEl.textContent = p.status_text || '⏹️ 已中断';
-      statusEl.style.color = 'var(--yellow)';
-      showToast('⏹️ ' + (p.status_text || '任务中断'), 'warning');
-      // 中断后不自动隐藏，方便查看中断位置
-      setTimeout(() => showProgress(false), 30000);
-    } else {
-      statusEl.textContent = p.status_text || '已完成';
-      statusEl.style.color = 'var(--muted)';
-      showToast('✅ ' + (p.status_text || '任务完成'));
-      setTimeout(() => showProgress(false), 10000);
-    }
-    stopProgressPolling();
-    setPauseButtonState(false, false);
-    document.querySelector('#action-grid .btn-primary').textContent = '执行';
-    loadDashboard();
-    refreshPendingCount(); // 完成后刷新待处理数量
-    loadTodayPush(); // 推送类任务完成后刷新今日推送
-  }
-}
-
-function startProgressPolling() {
-  pollProgress(); // 立即执行一次
-  progressInterval = setInterval(pollProgress, 2000);
-}
-
-function pollProgress() {
-  fetch('/api/progress')
-    .then(r => r.json())
-    .then(data => updateProgress(data))
-    .catch(() => {});
-}
-
-function stopProgressPolling() {
-  if (progressInterval) { clearInterval(progressInterval); progressInterval = null; }
-}
-
-// ─── 日志自动刷新 ──────────────────────────────────────────────
-let logInterval = null;
-
-function startLogPolling() {
-  if (logInterval) return;
-  loadLogs(); // 立即加载一次
-  logInterval = setInterval(loadLogs, 10000); // 每10秒刷新
-}
-
-function stopLogPolling() {
-  if (logInterval) { clearInterval(logInterval); logInterval = null; }
-}
-
-// ─── 今日推送 ────────────────────────────────────────────────
-function loadTodayPush() {
-  const body = document.getElementById('today-push-body');
-  if (!body) return;
-  fetch('/api/today-push')
-    .then(r => r.json())
-    .then(data => {
-      const items = data.items || [];
-      document.getElementById('today-push-meta').textContent =
-        items.length ? `共 ${items.length} 次推送` : '';
-      if (!items.length) {
-        body.innerHTML = '<div style="padding:16px 0;text-align:center;color:var(--muted);font-size:13px;">今日尚未推送</div>';
-        return;
-      }
-      const p = items[0]; // API 已按最新在前排序
-      const scoreColor = p.score == null ? 'var(--muted)'
-        : p.score >= 8 ? 'var(--green)' : p.score >= 6 ? 'var(--yellow)' : 'var(--red)';
-      const thumb = p.file_hash
-        ? `<img src="/api/photo/thumb?hash=${encodeURIComponent(p.file_hash)}" loading="lazy" alt=""
-               style="display:block;width:100%;height:180px;object-fit:cover;background:#030509;"
-               onerror="this.parentElement.style.display='none'">`
-        : `<div style="display:flex;align-items:center;justify-content:center;height:180px;color:var(--muted);font-size:12px;background:#030509;">无缩略图</div>`;
-
-      body.innerHTML = `
-        <div style="display:flex;gap:14px;margin-top:10px;flex-wrap:wrap;">
-          <div style="flex:0 0 240px;max-width:100%;border:1px solid var(--border);border-radius:3px;overflow:hidden;">
-            ${thumb}
-          </div>
-          <div style="flex:1;min-width:220px;display:flex;flex-direction:column;gap:6px;">
-            <div style="display:flex;justify-content:space-between;align-items:start;gap:8px;">
-              <div style="font-weight:600;font-size:14px;word-break:break-all;">${escapeHtml(p.file_name || '')}</div>
-              <div style="font-size:20px;font-weight:700;color:${scoreColor};white-space:nowrap;">${p.score != null ? Number(p.score).toFixed(1) : '-'}</div>
-            </div>
-            <div style="color:var(--muted);font-size:12px;">
-              ${p.ts ? '🕐 ' + p.ts.slice(11, 16) : ''}
-              ${p.device ? ' | 📡 ' + escapeHtml(p.device) : ''}
-              ${p.shoot_date ? ' | 📅 ' + escapeHtml(p.shoot_date) : ''}
-              ${p.scene ? ' | 🏷️ ' + escapeHtml(p.scene) : ''}
-            </div>
-            ${p.description ? `<div style="color:var(--text);font-size:12px;line-height:1.5;">${escapeHtml(p.description)}</div>` : ''}
-            ${p.tags ? `<div style="color:var(--muted);font-size:11px;">🏷️ ${escapeHtml(p.tags)}</div>` : ''}
-            ${p.highlights ? `<div style="color:var(--accent);font-size:11px;">✨ ${escapeHtml(p.highlights)}</div>` : ''}
-            ${!p.matched && p.file_name ? '<div style="color:var(--yellow);font-size:11px;">⚠️ 评分库中未找到该照片的识别信息</div>' : ''}
-          </div>
-        </div>`;
-    })
-    .catch(() => {
-      body.innerHTML = '<div style="padding:16px 0;text-align:center;color:var(--red);font-size:13px;">加载失败</div>';
-    });
-}
-
-// ─── 已评分照片展示 ──────────────────────────────────────────
-let galleryOffset = 0;
-const GALLERY_LIMIT = 50;
-
-function loadGallery() {
-  galleryOffset = 0;
-  const grid = document.getElementById('gallery-grid');
-  grid.innerHTML = '<div class="loading" style="grid-column:1/-1;"><div class="spinner"></div>加载中...</div>';
-  _fetchGallery();
-}
-
-function loadGalleryMore() {
-  _fetchGallery();
-}
-
-function _fetchGallery() {
-  const sort = document.getElementById('gallery-sort').value;
-  const scene = document.getElementById('gallery-scene').value;
-  const minScore = document.getElementById('gallery-min-score').value;
-  const search = document.getElementById('gallery-search').value.trim();
-
-  let url = `/api/scored-photos?sort=${sort}&limit=${GALLERY_LIMIT}&offset=${galleryOffset}`;
-  if (scene) url += `&scene=${encodeURIComponent(scene)}`;
-  if (minScore) url += `&min_score=${minScore}`;
-  if (search) url += `&search=${encodeURIComponent(search)}`;
-  
-  const grid = document.getElementById('gallery-grid');
-  const moreBtn = document.getElementById('gallery-more');
-  
-  fetch(url)
-    .then(r => r.json())
-    .then(data => {
-      if (galleryOffset === 0) {
-        grid.innerHTML = '';
-        // 填充场景下拉
-        const sceneSel = document.getElementById('gallery-scene');
-        if (sceneSel.options.length === 1 && data.scenes) {
-          data.scenes.forEach(s => {
-            const opt = document.createElement('option');
-            opt.value = s;
-            opt.textContent = s;
-            sceneSel.appendChild(opt);
-          });
-        }
-        document.getElementById('gallery-total').textContent = `共 ${data.total} 张已评分照片`;
-      }
-      
-      if (data.photos.length === 0) {
-        if (galleryOffset === 0) {
-          grid.innerHTML = '<div style="grid-column:1/-1;padding:40px;text-align:center;color:var(--muted);">暂无已评分照片</div>';
-        }
-        moreBtn.style.display = 'none';
-        return;
-      }
-      
-      data.photos.forEach(p => {
-        const card = document.createElement('div');
-        card.className = 'card';
-        card.style.cssText = 'padding:12px;display:flex;flex-direction:column;gap:8px;';
-        
-        const scoreColor = p.score >= 8 ? 'var(--green)' : p.score >= 6 ? 'var(--yellow)' : 'var(--red)';
-        
-        const thumb = p.file_hash
-          ? `<div style="border:1px solid var(--border);border-radius:3px;overflow:hidden;background:#030509;">
-               <img src="/api/photo/thumb?hash=${encodeURIComponent(p.file_hash)}" loading="lazy" alt=""
-                    style="display:block;width:100%;height:150px;object-fit:cover;"
-                    onerror="this.parentElement.style.display='none'">
-             </div>`
-          : '';
-
-        card.innerHTML = `
-          <div style="display:flex;justify-content:space-between;align-items:start;">
-            <div style="flex:1;min-width:0;">
-              <div style="font-weight:600;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
-                ${escapeHtml(p.file_name)}
-              </div>
-              <div style="color:var(--muted);font-size:11px;margin-top:2px;">
-                ${p.shoot_date ? '📅 ' + p.shoot_date : ''}
-                ${p.scene ? ' | 🏷️ ' + escapeHtml(p.scene) : ''}
-              </div>
-            </div>
-            <div style="font-size:20px;font-weight:700;color:${scoreColor};white-space:nowrap;">
-              ${p.score != null ? p.score.toFixed(1) : '-'}
-            </div>
-          </div>
-          ${thumb}
-          ${p.description ? `<div style="color:var(--text);font-size:12px;line-height:1.4;">${escapeHtml(p.description)}</div>` : ''}
-          ${p.tags ? `<div style="color:var(--muted);font-size:11px;">🏷️ ${escapeHtml(p.tags)}</div>` : ''}
-          ${p.highlights ? `<div style="color:var(--accent);font-size:11px;">✨ ${escapeHtml(p.highlights)}</div>` : ''}
-        `;
-        grid.appendChild(card);
-      });
-      
-      galleryOffset += data.photos.length;
-      moreBtn.style.display = (galleryOffset < data.total) ? 'block' : 'none';
-    })
-    .catch(e => {
-      grid.innerHTML = '<div style="grid-column:1/-1;padding:40px;text-align:center;color:var(--red);">加载失败: ' + e.message + '</div>';
-    });
-}
-
-// ─── 设备管理（配置页） ──────────────────────────────────────
-const DEFAULT_API_BASE = 'https://cloud.zectrix.com/open/v1/devices';
-let deviceConfigs = [];
-let defaultDeviceName = '';
-
-function loadDeviceManager() {
-  return fetch('/api/devices')
-    .then(r => r.json())
-    .then(data => {
-      deviceConfigs = data.configs || [];
-      defaultDeviceName = data.default_name || (deviceConfigs[0] ? deviceConfigs[0].name : '');
-      renderDeviceList();
-    })
-    .catch(e => {
-      const el = document.getElementById('device-list');
-      if (el) el.innerHTML = '<div class="hint" style="color:var(--red);">加载设备失败：' + escapeHtml(e.message || '') + '</div>';
-    });
-}
-
-function renderDeviceList() {
-  const container = document.getElementById('device-list');
-  if (!container) return;
-  container.innerHTML = '';
-  if (!deviceConfigs.length) {
-    container.innerHTML = '<div class="hint">暂无设备，点击右上角「添加设备」</div>';
-    return;
-  }
-  deviceConfigs.forEach((d, idx) => {
-    const isDefault = idx === 0 || d.name === defaultDeviceName;
-    const row = document.createElement('div');
-    row.className = 'model-item';
-
-    const info = document.createElement('div');
-    info.className = 'mi-info';
-    const nameEl = document.createElement('div');
-    nameEl.className = 'mi-name';
-    nameEl.textContent = d.name || '未命名';
-    if (isDefault) {
-      const badge = document.createElement('span');
-      badge.className = 'mi-badge';
-      badge.textContent = '默认';
-      nameEl.appendChild(badge);
-    }
-    const desc = document.createElement('div');
-    desc.className = 'mi-desc';
-    const mac = d.device_mac || '未配置 MAC';
-    const page = d.page_id || 1;
-    desc.textContent = 'MAC: ' + mac + ' · 页面 ID: ' + page + ((d.dither === false) ? '' : ' · 抖动');
-    info.appendChild(nameEl);
-    info.appendChild(desc);
-
-    const act = document.createElement('div');
-    act.className = 'mi-act';
-    if (!isDefault) {
-      const defBtn = document.createElement('button');
-      defBtn.className = 'btn btn-ghost btn-sm';
-      defBtn.textContent = '设为默认';
-      defBtn.onclick = () => setDefaultDevice(d.name);
-      act.appendChild(defBtn);
-    }
-    const editBtn = document.createElement('button');
-    editBtn.className = 'btn btn-ghost btn-sm';
-    editBtn.textContent = '编辑';
-    editBtn.onclick = () => openDeviceModal(d);
-    act.appendChild(editBtn);
-
-    const delBtn = document.createElement('button');
-    delBtn.className = 'btn btn-danger btn-sm';
-    delBtn.textContent = '删除';
-    delBtn.onclick = () => deleteDevice(d.name);
-    act.appendChild(delBtn);
-
-    row.appendChild(info);
-    row.appendChild(act);
-    container.appendChild(row);
-  });
-}
-
-function openDeviceModal(device, prefill) {
-  const isEdit = !!device;
-  const p = prefill || {};
-  document.getElementById('device-modal-title').textContent = isEdit ? '✏️ 编辑设备' : '📝 添加设备';
-  document.getElementById('device-edit-original').value = isEdit ? (device.name || '') : '';
-  document.getElementById('device-name').value = isEdit ? (device.name || '') : (p.name || '');
-  document.getElementById('device-mac').value = isEdit ? (device.device_mac || '') : (p.device_mac || '');
-  document.getElementById('device-api-key').value = isEdit ? (device.api_key || '') : (p.api_key || '');
-  document.getElementById('device-api-base').value = isEdit
-    ? (device.api_base || DEFAULT_API_BASE)
-    : (p.api_base || DEFAULT_API_BASE);
-  document.getElementById('device-page-id').value = isEdit ? (device.page_id || 1) : (p.page_id || 1);
-  document.getElementById('device-dither').checked = isEdit
-    ? (device.dither !== false)
-    : (p.dither !== false);
-  document.getElementById('device-modal').classList.add('show');
-}
-
-function closeDeviceModal() {
-  document.getElementById('device-modal').classList.remove('show');
-}
-
-function saveDevice() {
-  const originalName = document.getElementById('device-edit-original').value;
-  const name = document.getElementById('device-name').value.trim();
-  if (!name) { showToast('请输入设备名称', 'error'); return; }
-  const pageId = parseInt(document.getElementById('device-page-id').value, 10);
-  if (!(pageId >= 1 && pageId <= 5)) {
-    showToast('页面 ID 必须为 1-5 的整数', 'error');
-    return;
-  }
-  const payload = {
-    name: name,
-    device_mac: document.getElementById('device-mac').value.trim(),
-    api_key: document.getElementById('device-api-key').value.trim(),
-    api_base: document.getElementById('device-api-base').value.trim() || DEFAULT_API_BASE,
-    page_id: pageId,
-    dither: document.getElementById('device-dither').checked,
-  };
-  const isEdit = !!originalName;
-  const url = isEdit ? '/api/devices/' + encodeURIComponent(originalName) : '/api/devices';
-  const method = isEdit ? 'PUT' : 'POST';
-  fetch(url, {
-    method: method,
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify(payload)
-  })
-    .then(async r => {
-      try { return await r.json(); }
-      catch (_) { return {success: false, error: 'HTTP ' + r.status}; }
-    })
-    .then(data => {
-      if (data.success) {
-        closeDeviceModal();
-        showToast('✅ ' + (data.message || (isEdit ? '设备已更新' : '设备已添加')));
-        loadDeviceManager();
-        loadDevices();
-      } else {
-        showToast('❌ ' + (data.error || '保存失败'), 'error');
-      }
-    })
-    .catch(e => showToast('❌ 保存失败：' + e.message, 'error'));
-}
-
-function deleteDevice(name) {
-  if (!confirm('确定删除设备「' + name + '」？')) return;
-  fetch('/api/devices/' + encodeURIComponent(name), { method: 'DELETE' })
-    .then(async r => {
-      try { return await r.json(); }
-      catch (_) { return {success: false, error: 'HTTP ' + r.status}; }
-    })
-    .then(data => {
-      if (data.success) {
-        showToast('🗑️ ' + (data.message || '设备已删除'));
-        loadDeviceManager();
-        loadDevices();
-      } else {
-        showToast('❌ ' + (data.error || '删除失败'), 'error');
-      }
-    })
-    .catch(e => showToast('❌ 删除失败：' + e.message, 'error'));
-}
-
-function setDefaultDevice(name) {
-  fetch('/api/devices/' + encodeURIComponent(name) + '/default', { method: 'POST' })
-    .then(async r => {
-      try { return await r.json(); }
-      catch (_) { return {success: false, error: 'HTTP ' + r.status}; }
-    })
-    .then(data => {
-      if (data.success) {
-        showToast('✅ ' + (data.message || '已设为默认设备'));
-        loadDeviceManager();
-        loadDevices();
-      } else {
-        showToast('❌ ' + (data.error || '操作失败'), 'error');
-      }
-    })
-    .catch(e => showToast('❌ 操作失败：' + e.message, 'error'));
-}
-
-function openCloudModal() {
-  document.getElementById('cloud-api-key').value = '';
-  document.getElementById('cloud-api-base').value = DEFAULT_API_BASE;
-  document.getElementById('cloud-device-list').innerHTML = '<div class="hint">输入 API Key 后点击「获取设备」</div>';
-  document.getElementById('cloud-modal').classList.add('show');
-}
-
-function closeCloudModal() {
-  document.getElementById('cloud-modal').classList.remove('show');
-}
-
-function fetchCloudDevices() {
-  const apiKey = document.getElementById('cloud-api-key').value.trim();
-  const apiBase = document.getElementById('cloud-api-base').value.trim() || DEFAULT_API_BASE;
-  const listEl = document.getElementById('cloud-device-list');
-  if (!apiKey) { showToast('请输入 API Key', 'error'); return; }
-  listEl.innerHTML = '<div class="loading" style="padding:16px;"><div class="spinner"></div>获取中...</div>';
-  fetch('/api/devices/fetch-cloud', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({api_key: apiKey, api_base: apiBase})
-  })
-    .then(async r => {
-      try { return await r.json(); }
-      catch (_) { return {success: false, error: 'HTTP ' + r.status}; }
-    })
-    .then(data => {
-      if (!data.success) {
-        listEl.innerHTML = '<div class="hint" style="color:var(--red);">' + escapeHtml(data.error || '获取失败') + '</div>';
-        showToast('❌ ' + (data.error || '获取失败'), 'error');
-        return;
-      }
-      renderCloudDevices(data.devices || [], apiKey, apiBase);
-    })
-    .catch(e => {
-      listEl.innerHTML = '<div class="hint" style="color:var(--red);">获取失败：' + escapeHtml(e.message || '') + '</div>';
-    });
-}
-
-function renderCloudDevices(devices, apiKey, apiBase) {
-  const listEl = document.getElementById('cloud-device-list');
-  if (!listEl) return;
-  listEl.innerHTML = '';
-  if (!devices.length) {
-    listEl.innerHTML = '<div class="hint">该账号下没有设备</div>';
-    return;
-  }
-  devices.forEach(item => {
-    const deviceId = item.device_id || '';
-    const alias = item.alias || deviceId || '未命名设备';
-    const exists = deviceConfigs.some(d =>
-      (d.device_mac || '').trim().toLowerCase() === deviceId.trim().toLowerCase() && deviceId.trim() !== ''
-    );
-    const row = document.createElement('div');
-    row.className = 'model-item';
-    const info = document.createElement('div');
-    info.className = 'mi-info';
-    const nameEl = document.createElement('div');
-    nameEl.className = 'mi-name';
-    nameEl.textContent = alias;
-    const desc = document.createElement('div');
-    desc.className = 'mi-desc';
-    desc.textContent = deviceId + (item.board ? ' · ' + item.board : '');
-    info.appendChild(nameEl);
-    info.appendChild(desc);
-    const act = document.createElement('div');
-    act.className = 'mi-act';
-    if (exists) {
-      const state = document.createElement('span');
-      state.className = 'mi-state ok';
-      state.textContent = '已添加';
-      act.appendChild(state);
-    } else {
-      const addBtn = document.createElement('button');
-      addBtn.className = 'btn btn-primary btn-sm';
-      addBtn.textContent = '添加';
-      addBtn.onclick = () => {
-        closeCloudModal();
-        openDeviceModal(null, {
-          name: alias,
-          device_mac: deviceId,
-          api_key: apiKey,
-          api_base: apiBase,
-          page_id: 1,
-          dither: true
-        });
-      };
-      act.appendChild(addBtn);
-    }
-    row.appendChild(info);
-    row.appendChild(act);
-    listEl.appendChild(row);
-  });
-}
-
-// ─── 设备选择器 ──────────────────────────────────────────────
-function loadDevices() {
-  const sels = [
-    document.getElementById('push-device-select-dash'),
-    document.getElementById('push-device-select')
-  ].filter(Boolean);
-  const labels = [
-    document.getElementById('push-device-label-dash'),
-    document.getElementById('push-device-label')
-  ].filter(Boolean);
-  fetch('/api/devices')
-    .then(r => r.json())
-    .then(data => {
-      const list = data.configs || [];
-      const defaultName = data.default_name || (list[0] ? list[0].name : '');
-      // 默认选中 default_name；没有则回退到第一台有 MAC 的设备
-      let selected = defaultName;
-      if (!list.some(d => d.name === selected)) {
-        selected = '';
-        list.forEach(d => { if (d.device_mac && !selected) selected = d.name; });
-      }
-      sels.forEach(sel => {
-        sel.innerHTML = '<option value="">选择设备...</option>';
-        list.forEach(d => {
-          const opt = document.createElement('option');
-          opt.value = d.name;
-          const isDefault = d.name === defaultName;
-          const suffix = d.device_mac ? ' (' + d.device_mac.slice(0, 8) + '...)' : '';
-          opt.textContent = d.name + (isDefault ? '（默认）' : '') + suffix;
-          sel.appendChild(opt);
-        });
-        if (selected) sel.value = selected;
-      });
-      if (list.length > 0 && sels[0]) {
-        const txt = '→ ' + (sels[0].options[sels[0].selectedIndex]?.text || '');
-        labels.forEach(l => l.textContent = txt);
-      }
-    })
-    .catch(() => {});
-}
-
-function runPushWithDevice(selectId, btn) {
-  selectId = selectId || 'push-device-select-dash';
-  const device = document.getElementById(selectId).value;
-  if (!device) { showToast('请先选择推送设备', 'error'); return; }
-  btn = btn || document.querySelector('#action-grid .btn-green');
-  const origText = btn.textContent;
-  btn.disabled = true; btn.textContent = '⏳ 推送中...';
-  fetch('/api/action/push_push', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({device: device})
-  })
-  .then(r => r.json())
-  .then(res => {
-    btn.disabled = false; btn.textContent = origText;
-    const resultDiv = document.getElementById('action-result');
-    if (resultDiv) {
-      resultDiv.style.display = 'block';
-      resultDiv.innerHTML = '<pre style="margin:0;white-space:pre-wrap;word-break:break-all;">' +
-        escapeHtml(JSON.stringify(res, null, 2)) + '</pre>';
-    }
-    if (res.success) {
-      showToast('✅ 推送任务已启动');
-      showProgress(true);
-      startProgressPolling(); // 完成后由 updateProgress 刷新今日推送卡片
-    }
-    else showToast('❌ ' + (res.error || '推送失败'), 'error');
-  })
-  .catch(e => { btn.disabled = false; btn.textContent = origText; showToast('❌ ' + e.message, 'error'); });
-}
-
-// ─── 断点续评：显示待处理数量 ────────────────────────────────
-function refreshPendingCount() {
-  fetch('/api/pending-count')
-    .then(r => r.json())
-    .then(data => {
-      const n = data.pending || 0;
-      const el = document.getElementById('pending-badge');
-      if (el) {
-        if (n > 0) {
-          el.textContent = ` | 🤖 ${n} 张待评分`;
-          el.style.display = 'inline';
-        } else {
-          el.style.display = 'none';
-        }
-      }
-    })
-    .catch(() => {});
-}
-
-// ─── 健康检查 ──────────────────────────────────────────────
-function loadHealth() {
-  fetch('/api/health')
-    .then(r => r.json())
-    .then(data => {
-      const d = data.data;
-      const env = d.environment || {};
-
-      // 环境概览
-      const envType = env.in_docker ? '🐳 Docker' :
-        env.os === 'win32' ? '🪟 Windows' :
-        env.os === 'darwin' ? '🍎 macOS' : '🐧 Linux';
-      document.getElementById('health-env-type').textContent = envType;
-      document.getElementById('health-python-ver').textContent = env.python_version || '-';
-      document.getElementById('health-cpu-count').textContent = (env.cpu_count || '-') + ' 核';
-      document.getElementById('health-gpu').textContent = env.has_gpu ? (env.gpu_info || '✅') : '❌ 无 GPU';
-
-      // 检查项列表
-      const items = [
-        { key: 'config', label: '配置文件', icon: '📄' },
-        { key: 'python_deps', label: 'Python 依赖', icon: '📦' },
-        { key: 'ollama', label: 'Ollama 服务', icon: '🤖' },
-        { key: 'model', label: 'AI 模型', icon: '🧠' },
-        { key: 'photo_dir', label: '照片目录', icon: '📷' },
-        { key: 'database', label: '数据库', icon: '🗄️' },
-        { key: 'index', label: '照片索引', icon: '📑' },
-      ];
-
-      const container = document.getElementById('health-items');
-      container.innerHTML = items.map(item => {
-        const info = d[item.key] || {};
-        const ok = info.ok;
-        const dot = ok ? '🟢' : '🔴';
-        const extra = info.msg || '';
-        return `<div class="action-card" style="cursor:default;">
-          <div class="info">
-            <h4>${item.icon} ${item.label}</h4>
-            <p>${dot} ${extra}</p>
-            ${info.missing ? '<p style="color:var(--yellow);">缺少: ' + info.missing.join(', ') + '</p>' : ''}
-          </div>
-        </div>`;
-      }).join('');
-    })
-    .catch(e => {
-      document.getElementById('health-items').innerHTML =
-        '<div style="color:var(--red);padding:20px;">健康检查失败: ' + e.message + '</div>';
-    });
-}
-
-function runHealthFix() {
-  showToast('开始自动修复...');
-  fetch('/api/health/fix', { method: 'POST' })
-    .then(r => r.json())
-    .then(data => {
-      showToast('✅ 修复完成');
-      loadHealth();
-      loadDashboard(); // 刷新面板数据
-    })
-    .catch(e => showToast('❌ 修复失败: ' + e.message, 'error'));
-}
-
-// ─── 定时任务管理 ──────────────────────────────────────────────
-let availableActions = [];
-
-function renderTaskList(tasks) {
-  const container = document.getElementById('task-list-container');
-  
-  if (tasks.length === 0) {
-    container.innerHTML = '<div class="task-empty">暂无定时任务，点击右上角「新建」创建</div>';
-    document.getElementById('scheduler-status').textContent = '暂无任务';
-    return;
-  }
-  
-  const enabled = tasks.filter(t => t.enabled).length;
-  document.getElementById('scheduler-status').textContent =
-    `共 ${tasks.length} 个任务（${enabled} 个活动）`;
-  
-  container.innerHTML = tasks.map(t => {
-    const icon = t.action_icon || '🔧';
-    const typeLabel = t.schedule_type === 'cron' ? `cron: ${t.cron}` :
-      t.schedule_type === 'interval' ? `每 ${Math.round(t.interval_seconds/60)} 分钟` :
-      t.schedule_type === 'once' ? `一次: ${t.run_at || ''}` : t.schedule_type;
-    const nextRun = t.next_run ? new Date(t.next_run).toLocaleString('zh-CN') : '—';
-    const lastRun = t.last_run ? new Date(t.last_run).toLocaleString('zh-CN') : '从未执行';
-    
-    return `<div class="task-item">
-      <div class="icon">${icon}</div>
-      <div class="info">
-        <h4>${escapeHtml(t.name)}</h4>
-        <p>${t.description ? escapeHtml(t.description) : t.action_label || ''}</p>
-        <div>
-          <span class="schedule-badge">${typeLabel}</span>
-          <span style="font-size:10px;color:var(--muted);margin-left:8px;">⏭️ ${nextRun}</span>
-          <span style="font-size:10px;color:var(--muted);margin-left:8px;">✅ ${lastRun}</span>
-        </div>
-      </div>
-      <div class="actions">
-        <button class="toggle ${t.enabled ? 'on' : ''}" title="${t.enabled ? '点击禁用' : '点击启用'}"
-          onclick="toggleTask('${t.id}', this)"></button>
-        <button class="btn btn-ghost btn-sm" onclick="editTask('${t.id}')">✏️</button>
-        <button class="btn btn-danger btn-sm" onclick="deleteTask('${t.id}')">🗑️</button>
-      </div>
-    </div>`;
-  }).join('');
-}
-
-function loadTasks(showSpinner = true) {
-  const container = document.getElementById('task-list-container');
-  if (showSpinner) {
-    container.innerHTML = '<div class="task-empty"><div class="loading"><div class="spinner"></div>加载任务中...</div></div>';
-  }
-  
-  return fetch('/api/tasks')
-    .then(r => r.json())
-    .then(data => {
-      availableActions = data.available_actions || [];
-      renderTaskList(data.tasks || []);
-    })
-    .catch(e => {
-      if (showSpinner) {
-        container.innerHTML = `<div class="task-empty" style="color:var(--red);">加载失败: ${e.message}</div>`;
-      }
-    });
-}
-
-function refreshTasksQuietly() {
-  // 静默刷新：不闪 loading、失败不打扰（用于开关后的数据同步）
-  fetch('/api/tasks')
-    .then(r => r.json())
-    .then(data => {
-      availableActions = data.available_actions || [];
-      renderTaskList(data.tasks || []);
-    })
-    .catch(() => {});
-}
-
-function fillCron(expr) {
-  document.getElementById('task-cron').value = expr;
-}
-
-function toggleScheduleFields() {
-  const type = document.getElementById('task-schedule-type').value;
-  document.getElementById('task-cron-group').style.display = type === 'cron' ? 'block' : 'none';
-  document.getElementById('task-interval-group').style.display = type === 'interval' ? 'block' : 'none';
-  document.getElementById('task-once-group').style.display = type === 'once' ? 'block' : 'none';
-}
-
-function toggleTaskDeviceField() {
-  const action = document.getElementById('task-action').value;
-  const group = document.getElementById('task-device-group');
-  group.style.display = action === 'push_push' ? 'block' : 'none';
-}
-
-function openTaskModal(taskData) {
-  const modal = document.getElementById('task-modal');
-  const isEdit = !!taskData;
-  
-  document.getElementById('task-modal-title').textContent = isEdit ? '✏️ 编辑定时任务' : '📝 新建定时任务';
-  document.getElementById('task-edit-id').value = taskData ? taskData.id : '';
-  document.getElementById('task-name').value = taskData ? taskData.name : '';
-  document.getElementById('task-desc').value = taskData ? (taskData.description || '') : '';
-  
-  // 操作下拉
-  const sel = document.getElementById('task-action');
-  sel.innerHTML = availableActions.map(a =>
-    `<option value="${a.id}" ${taskData && taskData.action === a.id ? 'selected' : ''}>${a.icon || '🔧'} ${a.label}</option>`
-  ).join('');
-  
-  // 调度类型
-  const st = taskData ? taskData.schedule_type : 'cron';
-  document.getElementById('task-schedule-type').value = st;
-  document.getElementById('task-cron').value = taskData ? (taskData.cron || '0 6 * * *') : '0 6 * * *';
-  document.getElementById('task-interval').value = taskData ? (taskData.interval_seconds || 86400) : 86400;
-  document.getElementById('task-run-at').value = taskData ? (taskData.run_at || '') : '';
-  
-  toggleScheduleFields();
-  toggleTaskDeviceField();
-  
-  // 加载设备列表到选项
-  const devSel = document.getElementById('task-device');
-  fetch('/api/devices').then(r=>r.json()).then(d => {
-    const list = d.configs || [];
-    const defaultName = d.default_name || (list[0] ? list[0].name : '');
-    devSel.innerHTML = '';
-    if (!list.length) {
-      devSel.innerHTML = '<option value="">默认设备</option>';
-    } else {
-      list.forEach(dev => {
-        const opt = document.createElement('option');
-        opt.value = dev.name;
-        opt.textContent = dev.name + (dev.name === defaultName ? '（默认）' : '');
-        devSel.appendChild(opt);
-      });
-    }
-    let fallback = defaultName;
-    if (!list.some(dev => dev.name === fallback)) {
-      fallback = (list.find(dev => dev.device_mac) || list[0] || {}).name || '';
-    }
-    const want = (taskData && taskData.device) ? taskData.device : fallback;
-    if (want && list.some(dev => dev.name === want)) devSel.value = want;
-    else if (fallback) devSel.value = fallback;
-  }).catch(()=>{});
-  
-  modal.classList.add('show');
-}
-
-function closeTaskModal() {
-  document.getElementById('task-modal').classList.remove('show');
-}
-
-function saveTask() {
-  const editId = document.getElementById('task-edit-id').value;
-  const data = {
-    name: document.getElementById('task-name').value || '未命名任务',
-    description: document.getElementById('task-desc').value,
-    action: document.getElementById('task-action').value,
-    schedule_type: document.getElementById('task-schedule-type').value,
-    cron: document.getElementById('task-cron').value,
-    interval_seconds: parseInt(document.getElementById('task-interval').value) || 86400,
-    run_at: document.getElementById('task-run-at').value,
-    device: document.getElementById('task-device').value || '',
-  };
-  
-  if (!data.name) { showToast('请输入任务名称', 'error'); return; }
-  
-  const method = editId ? 'PUT' : 'POST';
-  const url = editId ? `/api/tasks/${editId}` : '/api/tasks';
-  
-  fetch(url, { method, headers: {'Content-Type':'application/json'}, body: JSON.stringify(data) })
-    .then(r => r.json())
-    .then(res => {
-      if (res.success) {
-        showToast(editId ? '✅ 任务已更新' : '✅ 任务已创建');
-        closeTaskModal();
-        loadTasks();
-      } else {
-        showToast('❌ ' + (res.error || '保存失败'), 'error');
-      }
-    })
-    .catch(e => showToast('❌ ' + e.message, 'error'));
-}
-
-function editTask(taskId) {
-  fetch('/api/tasks')
-    .then(r => r.json())
-    .then(data => {
-      const task = (data.tasks || []).find(t => t.id === taskId);
-      if (task) openTaskModal(task);
-      else showToast('任务不存在', 'error');
-    });
-}
-
-function deleteTask(taskId) {
-  if (!confirm('确定删除此定时任务？')) return;
-  fetch(`/api/tasks/${taskId}`, { method: 'DELETE' })
-    .then(r => r.json())
-    .then(res => {
-      if (res.success) { showToast('🗑️ 任务已删除'); loadTasks(); }
-      else showToast('❌ ' + (res.error || '删除失败'), 'error');
-    });
-}
-
-function toggleTask(taskId, toggleEl) {
-  const wasOn = toggleEl.classList.contains('on');
-  // 乐观更新：先切换开关视觉状态，页面无感、不强制刷新
-  toggleEl.classList.toggle('on');
-  toggleEl.title = wasOn ? '点击启用' : '点击禁用';
-  
-  fetch(`/api/tasks/${taskId}/toggle`, { method: 'POST' })
-    .then(r => r.json())
-    .then(res => {
-      if (res.success) {
-        showToast(res.enabled ? '✅ 任务已启用' : '⏸️ 任务已禁用');
-        refreshTasksQuietly(); // 静默同步 next_run 等字段，不闪屏
-      } else {
-        toggleEl.classList.toggle('on'); // 回滚
-        toggleEl.title = wasOn ? '点击禁用' : '点击启用';
-        showToast('❌ ' + (res.error || '操作失败'), 'error');
-      }
-    })
-    .catch(() => {
-      toggleEl.classList.toggle('on'); // 回滚
-      toggleEl.title = wasOn ? '点击禁用' : '点击启用';
-      showToast('❌ 网络错误，操作未生效', 'error');
-    });
-}
-
-// ─── 定时刷新 ────────────────────────────────────────────────
-document.addEventListener('DOMContentLoaded', () => {
-  loadDashboard(); loadConfig(); loadTasks();
-  loadTodayPush(); // 面板"今日推送"卡片
-  checkSetupNeeded(); // 检查是否需要初始化引导
-  refreshPendingCount(); // 断点续评：显示待处理数量
-  loadDevices(); // 加载设备列表
-  setInterval(loadDashboard, 30000); // 30秒自动刷新面板
-  setInterval(loadTodayPush, 60000); // 覆盖定时任务推送后的卡片刷新
-  // 检查是否有任务正在运行
-  fetch('/api/progress').then(r=>r.json()).then(d => {
-    if (d.running) { showProgress(true); startProgressPolling(); }
-  }).catch(()=>{});
-});
-</script>
 </body>
 </html>
