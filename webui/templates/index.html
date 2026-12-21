@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Memoir 管理后台</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23B8452E'/%3E%3Cpath d='M42 18h-9l-4 5h-8a4 4 0 0 0-4 4v15a4 4 0 0 0 4 4h30a4 4 0 0 0 4-4V27a4 4 0 0 0-4-4h-5l-4-5z' fill='none' stroke='%23FFF9F2' stroke-width='3.5' stroke-linejoin='round'/%3E%3Ccircle cx='32' cy='34' r='6' fill='none' stroke='%23FFF9F2' stroke-width='3.5'/%3E%3C/svg%3E">
 <script>
 (function () {
   try {
@@ -156,7 +157,7 @@
         <div class="quick-icon"><svg class="ic ic-lg"><use href="#i-signal"/></svg></div>
         <div class="quick-info">
           <h4>选片并推送</h4>
-          <p>推送到设备 <span id="push-device-label-dash"></span></p>
+          <p class="push-device-line"><span class="push-device-prefix">推送到设备</span><span id="push-device-label-dash" class="push-device-label"></span></p>
         </div>
         <div class="quick-controls">
           <select id="push-device-select-dash" class="device-select"></select>
@@ -824,7 +825,7 @@
 
 <!-- ===== 任务编辑弹窗 ===== -->
 <div class="modal-overlay" id="task-modal">
-  <div class="modal">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="task-modal-title">
     <h3 id="task-modal-title">新建定时任务</h3>
     <input type="hidden" id="task-edit-id">
     <div class="form-group">
@@ -883,7 +884,7 @@
 
 <!-- ===== 设备添加 / 编辑弹窗 ===== -->
 <div class="modal-overlay" id="device-modal">
-  <div class="modal">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="device-modal-title">
     <h3 id="device-modal-title">添加设备</h3>
     <input type="hidden" id="device-edit-original">
     <div class="form-group">
@@ -933,8 +934,8 @@
 
 <!-- ===== 云端设备弹窗 ===== -->
 <div class="modal-overlay" id="cloud-modal">
-  <div class="modal">
-    <h3><svg class="ic"><use href="#i-cloud"/></svg> 从云端获取设备</h3>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="cloud-modal-title">
+    <h3 id="cloud-modal-title"><svg class="ic"><use href="#i-cloud"/></svg> 从云端获取设备</h3>
     <div class="form-group">
       <label for="cloud-api-key">API Key</label>
       <input id="cloud-api-key" type="password" placeholder="zt_xxx">

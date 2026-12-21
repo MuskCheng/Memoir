@@ -84,6 +84,25 @@ function escapeHtml(str) {
   return div.innerHTML;
 }
 
+/* ---------- scene labels (display only) ---------- */
+
+var SCENE_LABELS = {
+  landscape: '风景',
+  portrait: '人物',
+  food: '美食',
+  pet: '宠物',
+  architecture: '建筑',
+  night: '夜景',
+  document: '文档',
+  other: '其他'
+};
+
+function sceneLabel(scene) {
+  if (scene == null) return '';
+  var key = String(scene);
+  return Object.prototype.hasOwnProperty.call(SCENE_LABELS, key) ? SCENE_LABELS[key] : key;
+}
+
 /* ---------- about ---------- */
 
 function loadAbout() {
@@ -200,8 +219,44 @@ function loadDashboard() {
 /* ---------- config ---------- */
 
 var configDirty = false;
+var configLoadSeq = 0;
+var configLoadPending = false;
+var configBaseline = null;
+
+function getConfigFieldIds() {
+  return [
+    'cfg-photo_dir', 'cfg-project_dir', 'cfg-index_file', 'cfg-score_db', 'cfg-font_file',
+    'cfg-input-ollama-url', 'cfg-ollama-timeout', 'cfg-ollama-model', 'cfg-num_thread',
+    'cfg-min_score', 'cfg-decay'
+  ];
+}
+
+function readConfigFormState() {
+  var state = {};
+  getConfigFieldIds().forEach(function (id) {
+    var el = document.getElementById(id);
+    if (el) state[id] = el.value;
+  });
+  return state;
+}
+
+function configFormMatchesBaseline() {
+  if (!configBaseline) return false;
+  var current = readConfigFormState();
+  var ids = getConfigFieldIds();
+  for (var i = 0; i < ids.length; i++) {
+    var id = ids[i];
+    if (current[id] !== configBaseline[id]) return false;
+  }
+  return true;
+}
 
 function markConfigDirty() {
+  if (configLoadPending) return;
+  if (configBaseline && configFormMatchesBaseline()) {
+    clearConfigDirty();
+    return;
+  }
   if (configDirty) return;
   configDirty = true;
   var bar = document.getElementById('config-savebar');
@@ -215,12 +270,7 @@ function clearConfigDirty() {
 }
 
 function bindConfigDirtyTracking() {
-  var ids = [
-    'cfg-photo_dir', 'cfg-project_dir', 'cfg-index_file', 'cfg-score_db', 'cfg-font_file',
-    'cfg-input-ollama-url', 'cfg-ollama-timeout', 'cfg-ollama-model', 'cfg-num_thread',
-    'cfg-min_score', 'cfg-decay'
-  ];
-  ids.forEach(function (id) {
+  getConfigFieldIds().forEach(function (id) {
     var el = document.getElementById(id);
     if (!el) return;
     el.addEventListener('input', markConfigDirty);
@@ -238,9 +288,12 @@ function switchConfigTab(tab) {
 }
 
 function loadConfig() {
-  fetch('/api/config')
+  var seq = ++configLoadSeq;
+  configLoadPending = true;
+  var request = fetch('/api/config')
     .then(function (r) { return r.json(); })
     .then(function (cfg) {
+      if (seq !== configLoadSeq) return;
       function v(path, def) {
         var obj = cfg;
         for (var i = 0; i < path.length; i++) {
@@ -266,17 +319,24 @@ function loadConfig() {
       var opt = Array.from(sel.options).find(function (o) { return o.value === currentModel; });
       if (opt) opt.selected = true;
 
+      configBaseline = readConfigFormState();
       clearConfigDirty();
+      configLoadPending = false;
     })
-    .catch(function (e) { showToast('加载配置失败：' + e.message, 'error'); });
+    .catch(function (e) {
+      if (seq !== configLoadSeq) return;
+      configLoadPending = false;
+      showToast('加载配置失败：' + e.message, 'error');
+    });
 
   loadModels();
   loadDeviceManager();
+  return request;
 }
 
 function resetConfig() {
-  loadConfig();
   clearConfigDirty();
+  loadConfig();
   showToast('已重置为当前配置');
 }
 
@@ -313,8 +373,9 @@ function saveConfig() {
     .then(function (data) {
       if (data.success) {
         showToast('配置已保存');
-        loadConfig();
+        configBaseline = readConfigFormState();
         clearConfigDirty();
+        loadConfig();
       } else {
         showToast('保存失败：' + (data.error || '未知错误'), 'error');
       }
@@ -837,7 +898,7 @@ function loadTodayPush() {
       if (p.ts) meta.push(p.ts.slice(11, 16));
       if (p.device) meta.push(escapeHtml(p.device));
       if (p.shoot_date) meta.push(escapeHtml(p.shoot_date));
-      if (p.scene) meta.push(escapeHtml(p.scene));
+      if (p.scene) meta.push(escapeHtml(sceneLabel(p.scene)));
 
       body.innerHTML = '<div class="today-push-inner">' + thumb +
         '<div class="today-info">' +
@@ -903,7 +964,7 @@ function _fetchGallery() {
           data.scenes.forEach(function (s) {
             var opt = document.createElement('option');
             opt.value = s;
-            opt.textContent = s;
+            opt.textContent = sceneLabel(s);
             sceneSel.appendChild(opt);
           });
         }
@@ -935,7 +996,7 @@ function _fetchGallery() {
 
         var meta = [];
         if (p.shoot_date) meta.push(escapeHtml(p.shoot_date));
-        if (p.scene) meta.push('<span class="tag">' + escapeHtml(p.scene) + '</span>');
+        if (p.scene) meta.push('<span class="tag">' + escapeHtml(sceneLabel(p.scene)) + '</span>');
 
         card.innerHTML = thumb +
           '<div class="gallery-body">' +
@@ -1299,15 +1360,23 @@ function renderCloudDevices(devices, apiKey, apiBase) {
 
 /* ---------- device selector ---------- */
 
+function updatePushDeviceLabel(sel, label) {
+  if (!label) return;
+  var opt = sel && sel.options[sel.selectedIndex];
+  label.textContent = opt && opt.value ? '→ ' + opt.text : '';
+}
+
 function loadDevices() {
-  var sels = [
-    document.getElementById('push-device-select-dash'),
-    document.getElementById('push-device-select')
-  ].filter(Boolean);
-  var labels = [
-    document.getElementById('push-device-label-dash'),
-    document.getElementById('push-device-label')
-  ].filter(Boolean);
+  var pairs = [
+    {
+      sel: document.getElementById('push-device-select-dash'),
+      label: document.getElementById('push-device-label-dash')
+    },
+    {
+      sel: document.getElementById('push-device-select'),
+      label: document.getElementById('push-device-label')
+    }
+  ].filter(function (pair) { return pair.sel; });
 
   fetch('/api/devices')
     .then(function (r) { return r.json(); })
@@ -1320,24 +1389,25 @@ function loadDevices() {
         list.forEach(function (d) { if (d.device_mac && !selected) selected = d.name; });
       }
 
-      sels.forEach(function (sel) {
+      pairs.forEach(function (pair) {
+        var sel = pair.sel;
+        var label = pair.label;
         sel.innerHTML = '<option value="">选择设备...</option>';
         list.forEach(function (d) {
           var opt = document.createElement('option');
           opt.value = d.name;
-          var isDefault = d.name === defaultName;
-          var suffix = d.device_mac ? ' (' + d.device_mac.slice(0, 8) + '...)' : '';
-          opt.textContent = d.name + (isDefault ? '（默认）' : '') + suffix;
+          opt.textContent = d.name + (d.name === defaultName ? '（默认）' : '');
           sel.appendChild(opt);
         });
         if (selected) sel.value = selected;
+        updatePushDeviceLabel(sel, label);
+        if (!sel.dataset.deviceLabelBound) {
+          sel.dataset.deviceLabelBound = '1';
+          sel.addEventListener('change', function () {
+            updatePushDeviceLabel(sel, label);
+          });
+        }
       });
-
-      if (list.length > 0 && sels[0]) {
-        var txt = '→ ' + (sels[0].options[sels[0].selectedIndex] ?
-          sels[0].options[sels[0].selectedIndex].text : '');
-        labels.forEach(function (l) { l.textContent = txt; });
-      }
     })
     .catch(function () {});
 }
@@ -1992,11 +2062,47 @@ function checkSetupNeeded() {
     .catch(function () {});
 }
 
+/* ---------- modal dismiss ---------- */
+
+function initModalDismissHandlers() {
+  var overlays = [
+    { id: 'device-modal', close: closeDeviceModal },
+    { id: 'cloud-modal', close: closeCloudModal },
+    { id: 'task-modal', close: closeTaskModal }
+  ];
+
+  overlays.forEach(function (item) {
+    var overlay = document.getElementById(item.id);
+    if (!overlay) return;
+    overlay.addEventListener('click', function (e) {
+      if (e.target === overlay) item.close();
+    });
+  });
+
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape' && e.key !== 'Esc') return;
+    var closedModal = false;
+    overlays.forEach(function (item) {
+      var overlay = document.getElementById(item.id);
+      if (overlay && overlay.classList.contains('show')) {
+        item.close();
+        closedModal = true;
+      }
+    });
+    var sidebar = document.getElementById('sidebar');
+    if (sidebar && sidebar.classList.contains('open')) {
+      toggleMenu(false);
+    }
+    if (closedModal) e.preventDefault();
+  });
+}
+
 /* ---------- boot ---------- */
 
 document.addEventListener('DOMContentLoaded', function () {
   applyTheme(document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
   bindConfigDirtyTracking();
+  initModalDismissHandlers();
 
   checkSetupNeeded();
   loadDashboard();

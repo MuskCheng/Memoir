@@ -855,6 +855,7 @@ input[type="number"] {
   align-items: center;
   gap: 14px;
   flex-wrap: wrap;
+  min-width: 0;
   padding: 16px 18px;
   background: var(--card);
   border: 1px solid var(--border);
@@ -891,7 +892,7 @@ input[type="number"] {
 
 .quick-info {
   flex: 1;
-  min-width: 150px;
+  min-width: 0;
 }
 
 .quick-info h4 {
@@ -905,11 +906,33 @@ input[type="number"] {
   font-size: 12px;
 }
 
+.push-device-line {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.push-device-prefix {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+#push-device-label-dash {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .quick-controls {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .device-select {
@@ -2333,6 +2356,7 @@ input[type="number"] {
 
   .quick-controls .device-select {
     flex: 1;
+    min-width: 0;
     max-width: none;
   }
 
