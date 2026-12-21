@@ -734,6 +734,30 @@ def _device_page_id(value, default=None):
     return page_id, None
 
 
+_BIT_DEPTH_ERROR = "位深只能为 1（黑白）或 4（16 灰阶）"
+
+
+def _parse_bit_depth(value, default=1):
+    """校验设备位深：仅允许 1（黑白）或 4（16 灰阶）；返回 (bit_depth, error)"""
+    if value is None:
+        return default, None
+    if isinstance(value, bool):
+        return None, _BIT_DEPTH_ERROR
+    if isinstance(value, str):
+        value = value.strip()
+        if not value:
+            return default, None
+        try:
+            value = int(value)
+        except ValueError:
+            return None, _BIT_DEPTH_ERROR
+    elif not isinstance(value, int):
+        return None, _BIT_DEPTH_ERROR
+    if value not in (1, 4):
+        return None, _BIT_DEPTH_ERROR
+    return value, None
+
+
 def _parse_dither(value, default=True):
     """归一化 dither 布尔值"""
     if value is None:
@@ -817,6 +841,10 @@ def api_create_device():
     if err:
         return jsonify({"success": False, "error": err}), 400
 
+    bit_depth, err = _parse_bit_depth(body.get("bit_depth"), default=1)
+    if err:
+        return jsonify({"success": False, "error": err}), 400
+
     cfg = _load_device_cfg()
     devices = cfg.get("devices", [])
     if any(d.get("name") == name for d in devices):
@@ -829,6 +857,7 @@ def api_create_device():
         "api_base": _normalize_api_base(body.get("api_base")),
         "page_id": page_id,
         "dither": _parse_dither(body.get("dither"), default=True),
+        "bit_depth": bit_depth,
     }
     devices.append(device)
     cfg["devices"] = devices
@@ -920,6 +949,13 @@ def api_update_device(name):
     else:
         page_id = devices[idx].get("page_id", 1)
 
+    if "bit_depth" in body:
+        bit_depth, err = _parse_bit_depth(body.get("bit_depth"))
+        if err:
+            return jsonify({"success": False, "error": err}), 400
+    else:
+        bit_depth = devices[idx].get("bit_depth", 1)
+
     device = devices[idx]
     device["name"] = new_name
     if "device_mac" in body:
@@ -929,6 +965,7 @@ def api_update_device(name):
     if "api_base" in body:
         device["api_base"] = _normalize_api_base(body.get("api_base"))
     device["page_id"] = page_id
+    device["bit_depth"] = bit_depth
     if "dither" in body:
         device["dither"] = _parse_dither(body.get("dither"), default=True)
 

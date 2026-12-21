@@ -576,6 +576,19 @@ def push_to_device(img_path, device_config=None):
     api_base = (device_config.get("api_base") or "https://cloud.zectrix.com/open/v1/devices").rstrip("/")
     page_id = device_config.get("page_id", 1)
     dither = device_config.get("dither", True)
+
+    # 位深：1=1 位黑白（默认，不发送 bitDepth 字段保持旧请求不变）；
+    # 4=4 位 16 灰阶（需要设备固件 ≥3.7.9）。解析失败按默认 1 处理。
+    raw_bit_depth = device_config.get("bit_depth", 1)
+    if isinstance(raw_bit_depth, bool) or raw_bit_depth in (None, ""):
+        bit_depth = 1
+    else:
+        try:
+            bit_depth = int(raw_bit_depth)
+        except (TypeError, ValueError):
+            bit_depth = 1
+    if bit_depth not in (1, 4):
+        bit_depth = 1
     
     if not api_key or not device_mac:
         log.error(f"设备 '{device_config.get('name', '?')}' 的 API_KEY 或 DEVICE_MAC 未配置")
@@ -588,6 +601,7 @@ def push_to_device(img_path, device_config=None):
         log.error(f"文件不存在或路径无效: {img_path}")
         return False
 
+    resp = None
     try:
         with open(safe_img_path, "rb") as f:
             files = {"images": f}
@@ -595,6 +609,8 @@ def push_to_device(img_path, device_config=None):
                 "pageId": page_id,
                 "dither": "true" if dither else "false"
             }
+            if bit_depth == 4:
+                data["bitDepth"] = "4"
             headers = {"X-API-Key": api_key}
 
             masked_key = f"{api_key[:4]}...{api_key[-4:]}" if len(api_key) > 8 else "****"
@@ -605,6 +621,20 @@ def push_to_device(img_path, device_config=None):
 
             log.info(f"推送到 '{device_config.get('name', '?')}' 成功")
             return True
+    except requests.HTTPError as e:
+        err_resp = getattr(e, "response", None) or resp
+        status = getattr(err_resp, "status_code", None)
+        body = ""
+        if err_resp is not None:
+            try:
+                body = (err_resp.text or "")[:300]
+            except Exception:
+                body = ""
+        log.error(
+            f"推送到 '{device_config.get('name', '?')}' 失败: "
+            f"HTTP {status} 响应: {body}"
+        )
+        return False
     except Exception as e:
         log.error(f"推送到 '{device_config.get('name', '?')}' 失败: {e}")
         return False

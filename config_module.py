@@ -314,7 +314,8 @@ DEFAULT_CONFIG = {
             "api_key": "",
             "dither": True,
             "page_id": 1,
-            "api_base": DEFAULT_API_BASE
+            "api_base": DEFAULT_API_BASE,
+            "bit_depth": 1
         }
     ],
     "push_settings": {
@@ -502,6 +503,23 @@ def _is_placeholder_device(d):
                 or str(d.get("api_key", "") or "").strip())
 
 
+def _normalize_bit_depth(value):
+    """归一化设备位深：仅 1（黑白）或 4（16 灰阶），其余一律回退 1"""
+    if value is None or isinstance(value, bool):
+        return 1
+    if isinstance(value, str):
+        value = value.strip()
+        if not value:
+            return 1
+        try:
+            value = int(value)
+        except ValueError:
+            return 1
+    elif not isinstance(value, int):
+        return 1
+    return 4 if value == 4 else 1
+
+
 def _migrate_devices(cfg):
     """统一设备数据模型：旧配置仅 push_settings 有值时迁移到 devices[0]"""
     devices = cfg.get("devices")
@@ -529,6 +547,9 @@ def _migrate_devices(cfg):
         placeholder_name = "默认设备"
         if devices and str(devices[0].get("name", "")).strip():
             placeholder_name = devices[0]["name"]
+        placeholder_bit_depth = (
+            _normalize_bit_depth(devices[0].get("bit_depth")) if devices else 1
+        )
         page_id = ps.get("page_id", 1)
         if page_id in (None, ""):
             page_id = 1
@@ -539,6 +560,7 @@ def _migrate_devices(cfg):
             "api_base": ps.get("api_base", "") or api_base_default,
             "page_id": page_id,
             "dither": bool(ps.get("dither", True)),
+            "bit_depth": placeholder_bit_depth,
         }]
     elif not devices:
         devices = [{
@@ -548,6 +570,7 @@ def _migrate_devices(cfg):
             "api_base": ps.get("api_base", "") or api_base_default,
             "page_id": ps.get("page_id", 1) if ps.get("page_id", 1) not in (None, "") else 1,
             "dither": bool(ps.get("dither", True)),
+            "bit_depth": 1,
         }]
 
     # 补齐每个设备的必需字段（不重命名字段）
@@ -564,6 +587,8 @@ def _migrate_devices(cfg):
             d["page_id"] = 1
         if "dither" not in d or d.get("dither") is None:
             d["dither"] = True
+        # 位深：1=黑白（默认），4=16 灰阶；缺失/非法值统一回退 1
+        d["bit_depth"] = _normalize_bit_depth(d.get("bit_depth"))
 
     cfg["devices"] = devices
     cfg["push_settings"] = ps
