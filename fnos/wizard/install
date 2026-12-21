@@ -1,0 +1,67 @@
+[
+  {
+    "stepTitle": "记忆相册基础设置",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "记忆相册将以 Docker 方式运行（webui + Ollama），首次启动会构建应用镜像并拉取默认视觉模型（约 3.4GB），请确保网络畅通且存储空间充足。"
+      },
+      {
+        "type": "text",
+        "field": "wizard_webui_port",
+        "label": "WebUI 访问端口",
+        "initValue": "5000",
+        "rules": [
+          {
+            "required": true,
+            "message": "请输入 WebUI 访问端口"
+          },
+          {
+            "pattern": "^[0-9]{4,5}$",
+            "message": "端口必须是 1024-65535 的数字"
+          }
+        ]
+      },
+      {
+        "type": "text",
+        "field": "wizard_photo_dir",
+        "label": "照片目录（宿主机绝对路径）",
+        "initValue": "",
+        "rules": [
+          {
+            "required": true,
+            "message": "请填写照片目录"
+          },
+          {
+            "pattern": "^/.+",
+            "message": "请填写以 / 开头的绝对路径，例如 /vol1/1000/Photos"
+          }
+        ]
+      },
+      {
+        "type": "select",
+        "field": "wizard_model",
+        "label": "默认视觉模型",
+        "initValue": "qwen3.5:4b",
+        "options": [
+          {
+            "label": "qwen3.5:4b（推荐，约 3.4GB）",
+            "value": "qwen3.5:4b"
+          },
+          {
+            "label": "gemma3:4b（CPU 备选，约 3.3GB）",
+            "value": "gemma3:4b"
+          },
+          {
+            "label": "qwen3-vl:4b（精度更高但较慢，约 3.3GB）",
+            "value": "qwen3-vl:4b"
+          },
+          {
+            "label": "minicpm-v4.6（最轻最快，约 1.6GB）",
+            "value": "minicpm-v4.6"
+          }
+        ]
+      }
+    ]
+  }
+]

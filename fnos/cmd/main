@@ -1,0 +1,26 @@
+#!/bin/bash
+# 记忆相册：Docker 应用包的启停由飞牛应用中心处理，本脚本只负责状态检查。
+CONTAINER_NAME="memoir"
+
+is_running() {
+  docker inspect -f '{{.State.Running}}' "$CONTAINER_NAME" 2>/dev/null | grep -q 'true'
+}
+
+case "$1" in
+  start)
+    exit 0
+    ;;
+  stop)
+    exit 0
+    ;;
+  status)
+    if is_running; then
+      exit 0
+    fi
+    exit 3
+    ;;
+  *)
+    echo "Unknown command: $1" > "$TRIM_TEMP_LOGFILE"
+    exit 1
+    ;;
+esac

@@ -1,0 +1,68 @@
+# 记忆相册 · 飞牛 fnOS 应用包专用编排（由 scripts/build_fnos.sh 在打包时注入版本号）
+# 与仓库根目录的 docker-compose.yml 保持同一份 Dockerfile 与运行参数，
+# 只是把数据目录/照片目录/端口改为飞牛应用环境变量与安装向导变量。
+services:
+  ollama:
+    image: docker.1ms.run/ollama/ollama:latest
+    container_name: ollama
+    restart: unless-stopped
+    volumes:
+      - "${TRIM_PKGVAR}/ollama:/root/.ollama"
+    environment:
+      - OLLAMA_NUM_PARALLEL=2
+      - OLLAMA_KEEP_ALIVE=10m
+      - OLLAMA_MAX_LOADED_MODELS=1
+      - OLLAMA_FLASH_ATTENTION=1
+      - OLLAMA_HOST=0.0.0.0:11434
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    networks:
+      - memoir_net
+    deploy:
+      resources:
+        limits:
+          memory: 14G
+
+  webui:
+    build:
+      context: ./src
+      dockerfile: Dockerfile
+    image: memoir:fnos-__VERSION__
+    container_name: memoir
+    restart: unless-stopped
+    ports:
+      - "${TRIM_SERVICE_PORT}:5000"
+    volumes:
+      - "${wizard_photo_dir:-/photos}:/photos:ro"
+      - "${TRIM_PKGVAR}/data:/data"
+    environment:
+      - OLLAMA_BASE_URL=http://ollama:11434
+      - OLLAMA_MODEL=${wizard_model:-qwen3.5:4b}
+      - PHOTO_DIR=/photos
+      - DATA_DIR=/data
+      - WEBUI_PORT=5000
+      - TZ=${TRIM_SYS_TIMEZONE:-Asia/Shanghai}
+    command: ["python3", "webui/app.py"]
+    depends_on:
+      ollama:
+        condition: service_healthy
+    networks:
+      - memoir_net
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+networks:
+  memoir_net:
+    driver: bridge

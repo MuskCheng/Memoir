@@ -1,0 +1,4 @@
+#!/bin/bash
+# uninstall_init: 暂无额外操作，保持可重复执行。
+
+exit 0
