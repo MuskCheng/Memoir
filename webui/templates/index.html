@@ -145,15 +145,15 @@
     </div>
 
     <div class="quick-actions">
-      <div class="quick-card is-green">
+      <div class="quick-card">
         <div class="quick-icon"><svg class="ic ic-lg"><use href="#i-zap"/></svg></div>
         <div class="quick-info">
           <h4>一键全流程</h4>
           <p>建索引 → AI 评分，推荐日常使用</p>
         </div>
-        <button class="btn btn-hero btn-hero-green" onclick="runLongTask('score_full', this)">立即执行</button>
+        <button class="btn btn-ghost" onclick="runLongTask('score_full', this)">立即执行</button>
       </div>
-      <div class="quick-card is-blue">
+      <div class="quick-card">
         <div class="quick-icon"><svg class="ic ic-lg"><use href="#i-signal"/></svg></div>
         <div class="quick-info">
           <h4>选片并推送</h4>
@@ -161,7 +161,7 @@
         </div>
         <div class="quick-controls">
           <select id="push-device-select-dash" class="device-select"></select>
-          <button class="btn btn-hero btn-hero-blue" onclick="runPushWithDevice('push-device-select-dash', this)">立即推送</button>
+          <button class="btn btn-primary" onclick="runPushWithDevice('push-device-select-dash', this)">立即推送</button>
         </div>
       </div>
     </div>
@@ -254,7 +254,7 @@
         <button class="btn btn-ghost" onclick="loadHealth()">
           <svg class="ic"><use href="#i-refresh"/></svg> 刷新
         </button>
-        <button class="btn btn-green" onclick="runHealthFix()">
+        <button class="btn btn-primary" onclick="runHealthFix()">
           <svg class="ic"><use href="#i-wrench"/></svg> 一键修复
         </button>
       </div>
@@ -976,6 +976,22 @@
       <button class="btn btn-ghost" onclick="closeCloudModal()">关闭</button>
     </div>
   </div>
+</div>
+
+
+<!-- ===== 已评分照片详情抽屉 ===== -->
+<div class="drawer-overlay" id="photo-drawer" aria-hidden="true">
+  <aside class="drawer" id="photo-drawer-panel" role="dialog" aria-modal="true"
+         aria-labelledby="photo-drawer-title" tabindex="-1">
+    <div class="drawer-head">
+      <h3 id="photo-drawer-title">照片详情</h3>
+      <button class="icon-btn" type="button" onclick="closePhotoDrawer()"
+              aria-label="关闭照片详情" title="关闭">
+        <svg class="ic"><use href="#i-x"/></svg>
+      </button>
+    </div>
+    <div class="drawer-body" id="photo-drawer-body"></div>
+  </aside>
 </div>
 
 <div id="toast" class="toast"></div>

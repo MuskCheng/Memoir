@@ -901,9 +901,11 @@ function todayModeInfo(mode) {
 function todayThumbHtml(item, small) {
   var cls = 'today-thumb' + (small ? ' today-thumb-sm' : '');
   if (item.file_hash) {
+    var size = small ? 480 : 960;
     return '<div class="' + cls + '"><img src="/api/photo/thumb?hash=' +
-      encodeURIComponent(item.file_hash) +
-      '" loading="lazy" alt="" onerror="this.parentElement.style.display=\'none\'"></div>';
+      encodeURIComponent(item.file_hash) + '&size=' + size +
+      '" loading="lazy" alt="" onerror="this.parentElement.classList.add(\'is-missing\'); this.remove();">' +
+      '<span class="today-thumb-fallback">无缩略图</span></div>';
   }
   return '<div class="' + cls + '"><div class="empty-state today-thumb-empty">无缩略图</div></div>';
 }
@@ -1008,14 +1010,14 @@ function renderTodayGroup(group) {
 
   if (mode === 'same') {
     return '<div class="today-batch mode-same-batch">' + head +
-      '<div class="today-push-inner">' +
+      '<div class="today-push-inner today-hero">' +
         todayThumbHtml(first, false) +
         todayInfoHtml(first, false, group.items) +
       '</div></div>';
   }
 
   return '<div class="today-batch mode-single-batch">' + head +
-    '<div class="today-push-inner">' +
+    '<div class="today-push-inner today-hero">' +
       todayThumbHtml(first, false) +
       todayInfoHtml(first, true) +
     '</div></div>';
@@ -1115,33 +1117,39 @@ function _fetchGallery() {
       data.photos.forEach(function (p) {
         var card = document.createElement('div');
         card.className = 'gallery-card';
+        card.setAttribute('role', 'button');
+        card.setAttribute('tabindex', '0');
+        card.setAttribute('aria-label', '查看照片详情：' + (p.file_name || '未命名照片'));
 
         var scoreClass = p.score == null ? ''
           : p.score >= 8 ? 'score-high'
           : p.score >= 6 ? 'score-mid' : 'score-low';
 
         var thumb = p.file_hash
-          ? '<div class="gallery-thumb-wrap"><img class="gallery-thumb" src="/api/photo/thumb?hash=' +
+          ? '<div class="gallery-thumb-wrap">' +
+              '<img class="gallery-thumb" src="/api/photo/thumb?hash=' +
               encodeURIComponent(p.file_hash) +
-              '" loading="lazy" alt="" onerror="this.parentElement.style.display=\'none\'"></div>'
-          : '';
-
-        var meta = [];
-        if (p.shoot_date) meta.push(escapeHtml(p.shoot_date));
-        if (p.scene) meta.push('<span class="tag">' + escapeHtml(sceneLabel(p.scene)) + '</span>');
+              '" loading="lazy" alt="" onerror="this.closest(\'.gallery-thumb-wrap\').classList.add(\'is-missing\'); this.remove();">' +
+              '<span class="gallery-thumb-missing">无缩略图</span>' +
+            '</div>'
+          : '<div class="gallery-thumb-wrap is-missing"><span class="gallery-thumb-missing">无缩略图</span></div>';
 
         card.innerHTML = thumb +
-          '<div class="gallery-body">' +
-            '<div class="gallery-head">' +
-              '<div class="gallery-title">' + escapeHtml(p.file_name) + '</div>' +
-              '<span class="score-badge ' + scoreClass + '">' +
-                (p.score != null ? Number(p.score).toFixed(1) : '-') + '</span>' +
-            '</div>' +
-            (meta.length ? '<div class="gallery-meta">' + meta.join(' ') + '</div>' : '') +
-            (p.description ? '<div class="gallery-desc">' + escapeHtml(p.description) + '</div>' : '') +
-            (p.tags ? '<div class="gallery-tags">标签：' + escapeHtml(p.tags) + '</div>' : '') +
-            (p.highlights ? '<div class="gallery-highlights">亮点：' + escapeHtml(p.highlights) + '</div>' : '') +
+          '<span class="gallery-score score-badge ' + scoreClass + '">' +
+            (p.score != null ? Number(p.score).toFixed(1) : '-') + '</span>' +
+          '<span class="gallery-hint">查看详情</span>' +
+          '<div class="gallery-caption">' +
+            '<span class="gallery-title">' + escapeHtml(p.file_name || '') + '</span>' +
+            (p.shoot_date ? '<span class="gallery-date">' + escapeHtml(p.shoot_date) + '</span>' : '') +
           '</div>';
+
+        card.addEventListener('click', function () { openPhotoDrawer(p, card); });
+        card.addEventListener('keydown', function (e) {
+          if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
+            e.preventDefault();
+            openPhotoDrawer(p, card);
+          }
+        });
 
         grid.appendChild(card);
       });
@@ -1153,6 +1161,71 @@ function _fetchGallery() {
       grid.innerHTML = '<div class="empty-state result-error" style="grid-column:1/-1;">' +
         '加载失败: ' + escapeHtml(e.message) + '</div>';
     });
+}
+
+/* ---------- photo drawer ---------- */
+
+var photoDrawerTrigger = null;
+
+function openPhotoDrawer(photo, trigger) {
+  photo = photo || {};
+  var overlay = document.getElementById('photo-drawer');
+  var body = document.getElementById('photo-drawer-body');
+  if (!overlay || !body) return;
+  photoDrawerTrigger = trigger || null;
+
+  var scoreClass = photo.score == null ? ''
+    : photo.score >= 8 ? 'score-high'
+    : photo.score >= 6 ? 'score-mid' : 'score-low';
+  var scoreText = photo.score != null ? Number(photo.score).toFixed(1) : '-';
+
+  var metaBits = [];
+  if (photo.shoot_date) {
+    metaBits.push('<span class="mono">' + escapeHtml(photo.shoot_date) + '</span>');
+  }
+  if (photo.scene) {
+    metaBits.push('<span class="tag">' + escapeHtml(sceneLabel(photo.scene)) + '</span>');
+  }
+
+  var mediaHtml = photo.file_hash
+    ? '<div class="drawer-media"><img src="/api/photo/thumb?hash=' +
+        encodeURIComponent(photo.file_hash) + '&size=960" alt="" ' +
+        'onerror="this.parentElement.classList.add(\'is-missing\'); this.remove();">' +
+        '<span class="drawer-media-missing">图片无法加载</span></div>'
+    : '<div class="drawer-media is-missing"><span class="drawer-media-missing">无缩略图</span></div>';
+
+  body.innerHTML = mediaHtml +
+    '<div class="drawer-score-row">' +
+      '<h4 class="drawer-filename">' + escapeHtml(photo.file_name || '未命名照片') + '</h4>' +
+      '<span class="score-badge ' + scoreClass + '">' + scoreText + '</span>' +
+    '</div>' +
+    (metaBits.length ? '<div class="drawer-meta">' + metaBits.join('') + '</div>' : '') +
+    '<section class="drawer-section"><div class="label">AI 描述</div><p>' +
+      (photo.description ? escapeHtml(photo.description) : '<span class="drawer-empty">暂无描述</span>') +
+    '</p></section>' +
+    '<section class="drawer-section"><div class="label">标签</div><p>' +
+      (photo.tags ? escapeHtml(photo.tags) : '<span class="drawer-empty">暂无标签</span>') +
+    '</p></section>' +
+    '<section class="drawer-section"><div class="label">亮点</div><p>' +
+      (photo.highlights ? escapeHtml(photo.highlights) : '<span class="drawer-empty">暂无亮点</span>') +
+    '</p></section>';
+
+  overlay.classList.add('show');
+  overlay.setAttribute('aria-hidden', 'false');
+  document.body.style.overflow = 'hidden';
+  var panel = document.getElementById('photo-drawer-panel');
+  if (panel) panel.focus();
+}
+
+function closePhotoDrawer() {
+  var overlay = document.getElementById('photo-drawer');
+  if (!overlay || !overlay.classList.contains('show')) return;
+  overlay.classList.remove('show');
+  overlay.setAttribute('aria-hidden', 'true');
+  document.body.style.overflow = '';
+  var trigger = photoDrawerTrigger;
+  photoDrawerTrigger = null;
+  if (trigger && document.body.contains(trigger)) trigger.focus();
 }
 
 /* ---------- devices ---------- */
@@ -1529,7 +1602,7 @@ function runPushWithDevice(selectId, btn) {
   var device = document.getElementById(selectId).value;
   if (!device) { showToast('请先选择推送设备', 'error'); return; }
 
-  btn = btn || document.querySelector('#action-grid .btn-green');
+  btn = btn || document.querySelector('#action-grid .btn-primary');
   var origHtml = btn ? btn.innerHTML : '';
   if (btn) {
     btn.disabled = true;
@@ -1919,7 +1992,7 @@ function setupUpdateUI() {
   var nextBtn = document.getElementById('setup-next-btn');
   if (step === 4) {
     nextBtn.textContent = '一键初始化';
-    nextBtn.className = 'btn btn-green btn-next';
+    nextBtn.className = 'btn btn-primary btn-next';
     nextBtn.style.flex = '2';
   } else {
     nextBtn.textContent = '下一步';
@@ -2176,6 +2249,7 @@ function checkSetupNeeded() {
 
 function initModalDismissHandlers() {
   var overlays = [
+    { id: 'photo-drawer', close: closePhotoDrawer },
     { id: 'device-modal', close: closeDeviceModal },
     { id: 'cloud-modal', close: closeCloudModal },
     { id: 'task-modal', close: closeTaskModal }

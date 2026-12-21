@@ -1385,6 +1385,17 @@ def api_photo_thumb():
     if not fhash:
         return ("missing hash", 400)
 
+    # 可选尺寸参数：默认 320（保持旧行为），安全夹紧到 160..1024
+    raw_size = (request.args.get("size") or "").strip()
+    try:
+        thumb_size = int(raw_size) if raw_size else 320
+    except (TypeError, ValueError):
+        thumb_size = 320
+    if thumb_size < 160:
+        thumb_size = 160
+    elif thumb_size > 1024:
+        thumb_size = 1024
+
     cfg = load_config()
     db_path = Path(cfg.get("paths", {}).get("score_db", ""))
     if not db_path.exists():
@@ -1414,7 +1425,7 @@ def api_photo_thumb():
         # 与推送流程一致：按 EXIF 方向转正后再出缩略图，竖拍照片不倒置
         img, _, _ = exif_transpose(img, logger=app.logger, label=os.path.basename(path))
         img = img.convert("RGB")
-        img.thumbnail((320, 320))
+        img.thumbnail((thumb_size, thumb_size))
         buf = BytesIO()
         img.save(buf, format="JPEG", quality=75, optimize=True)
     except Exception:
