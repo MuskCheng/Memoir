@@ -152,8 +152,10 @@ Memoir 的所有功能都可以通过浏览器完成，无需接触命令行。
 - 每台设备字段：名称（唯一）、设备 MAC、API Key、API 地址、页面（1–5）、抖动（dither）、显示模式（黑白 1-bit 默认 / 16 灰阶 4-bit）
 - **第一台设备即默认设备**；每张卡片支持 编辑 / 删除 / 设为默认
 - **从云端获取**：调用极趣云 `GET https://cloud.zectrix.com/open/v1/devices`（请求头 `X-API-Key`），列出账号下的设备（`deviceId` / `alias` / `board`），点击即可预填到添加表单
-- **删除规则**：被定时任务引用的设备禁止删除；至少保留一台设备；设备改名会同步更新定时任务里的设备引用
+- **删除规则**：被定时任务引用的设备禁止删除；至少保留一台设备；设备改名会同步更新定时任务里的设备引用（`__all__` 为保留字，不可用作设备名）
 - 设备以 `config.json` 的 `devices` 数组为唯一来源，`push_settings` 仅作旧版单设备配置的兼容镜像，加载时自动迁移
+- **多设备推送方式**：`push_settings.multi_device_mode` 为 `same`（默认，一次选片推送到全部目标设备，只消耗一张）或 `distinct`（每台设备各选一张互不重复的照片）；可在配置页该标签顶部的两段开关中切换
+- 面板「选片并推送」在 ≥2 台设备时默认选中「全部设备（当前方式）」；「今日推送」按批次展示全部记录：相同照片批次列出全部设备，不同照片批次按设备逐行对应显示收到的照片，旧记录按单设备卡片展示
 
 ### 📋 日志
 
@@ -268,7 +270,8 @@ docker compose up -d --build
 
 > - `devices` 数组是**唯一的设备来源**，每项字段：`name`（唯一）、`device_mac`、`api_key`、`api_base`、`page_id`（1–5）、`dither`、`bit_depth`（1 或 4，默认 1）
 > - **第一台设备**（`devices[0]`）为默认设备；不指定设备时推送到默认设备
-> - `push_settings` 仅作为旧版单设备配置的兼容镜像：加载时自动把旧配置迁移到 `devices[0]`，保存默认设备时同步更新；`cleanup_old_images` 等非设备字段仍保留在其中
+> - `push_settings` 仅作为旧版单设备配置的兼容镜像：加载时自动把旧配置迁移到 `devices[0]`，保存默认设备时同步更新；`cleanup_old_images`、`multi_device_mode` 等非设备字段仍保留在其中
+> - `push_settings.multi_device_mode`：`same`（默认，多设备同一照片）/ `distinct`（多设备各选一张互不重复）；旧配置缺失时自动回退 `same`
 > - 环境变量 `API_KEY` / `DEVICE_MAC` 只作用于默认设备（`devices[0]`）和 `push_settings`，不会影响其他设备
 
 多设备示例：
@@ -360,8 +363,12 @@ python push.py push
 python push.py push --device "客厅 Note4"
 python push.py push --device AA:BB:CC:DD:EE:FF
 
-# 一键全流程指定设备（行为一致）
+# 推送到全部已配置设备（按 multi_device_mode 分发：same 同图 / distinct 各不同图）
+python push.py push --all
+
+# 一键全流程指定设备 / 全部设备（行为一致）
 python score.py auto --push --device "书房 Note4"
+python score.py auto --push --all
 
 # 查看统计
 python score.py stats
@@ -377,6 +384,7 @@ python score.py retry
 ```
 
 > `--device` 找不到匹配设备，或该设备缺少 MAC / API Key 时会明确报错并以非 0 退出，**不会**回退到第一台设备；不传 `--device` 才使用默认设备（`devices[0]`）。
+> `--all` 与 `--device` 互斥：先校验全部目标设备的 MAC/API Key（任意一台缺失即整体退出，不消耗选片记录），再按 `multi_device_mode` 推送；任一台失败不影响其余设备，最终退出码非 0。推送历史每条记录带 `mode`（`single` / `same` / `distinct`）与同批次共享的 `batch_id`。
 
 ### 🧹 无意义照片过滤
 

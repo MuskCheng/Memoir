@@ -431,6 +431,26 @@
     </div>
 
     <div class="cfg-panel" data-cfg-panel="device">
+      <div class="card push-mode-card">
+        <h3 class="section-title"><svg class="ic"><use href="#i-signal"/></svg> 多设备推送方式</h3>
+        <div class="push-mode-segment" role="radiogroup" aria-label="多设备推送方式">
+          <label class="push-mode-option">
+            <input type="radio" name="cfg-multi-device-mode" value="same" id="cfg-multi-device-mode-same">
+            <span class="push-mode-body">
+              <span class="push-mode-title">相同照片</span>
+              <span class="push-mode-desc">一次选片，推送到全部目标设备</span>
+            </span>
+          </label>
+          <label class="push-mode-option">
+            <input type="radio" name="cfg-multi-device-mode" value="distinct" id="cfg-multi-device-mode-distinct">
+            <span class="push-mode-body">
+              <span class="push-mode-title">不同照片</span>
+              <span class="push-mode-desc">每台设备各选一张，互不重复</span>
+            </span>
+          </label>
+        </div>
+        <div class="hint">仅在一次推送多台设备（如选择「全部设备」）时生效；单独推送某台设备时不受影响。</div>
+      </div>
       <div class="card">
         <div class="card-head">
           <h3><svg class="ic"><use href="#i-signal"/></svg> 推送设备</h3>

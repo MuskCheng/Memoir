@@ -39,7 +39,7 @@ from webui.scheduler import (
 from webui.health import run_health_check, warmup_model
 from config_module import (
     load_config as _load_config_full, SCRIPT_DIR, CONFIG_FILE, save_config as _save_config,
-    DEFAULT_API_BASE, sync_push_settings,
+    DEFAULT_API_BASE, sync_push_settings, normalize_multi_device_mode,
 )
 
 # ─── 路径 ──────────────────────────────────────────────────────
@@ -655,6 +655,14 @@ def api_update_config():
                     "dither": bool(ps.get("dither", True)),
                 }]
 
+        # 归一化多设备推送方式（非法值回退 same），随后镜像默认设备字段
+        ps_cfg = cfg.setdefault("push_settings", {})
+        if not isinstance(ps_cfg, dict):
+            ps_cfg = {}
+            cfg["push_settings"] = ps_cfg
+        ps_cfg["multi_device_mode"] = normalize_multi_device_mode(
+            ps_cfg.get("multi_device_mode"))
+
         # 保证 push_settings 始终镜像默认设备 devices[0]
         sync_push_settings(cfg)
 
@@ -778,7 +786,9 @@ def _normalize_api_base(value):
 
 
 def _device_task_refs(name):
-    """返回引用了指定设备的定时任务名称列表"""
+    """返回引用了指定设备的定时任务名称列表（__all__ 为保留字，不算设备引用）"""
+    if name == "__all__":
+        return []
     refs = []
     for t in load_tasks():
         if isinstance(t, dict) and t.get("device") == name:
@@ -788,6 +798,8 @@ def _device_task_refs(name):
 
 def _rename_device_tasks(old_name, new_name):
     """设备改名时同步更新 scheduled_tasks.json 中的 device 字段"""
+    if old_name == "__all__" or new_name == "__all__":
+        return False
     tasks = load_tasks()
     changed = False
     for t in tasks:
@@ -815,6 +827,8 @@ def _device_json(cfg, message=None, **extra):
         "configs": devices,
         "default_name": default_name,
         "default_mac": default_mac,
+        "push_mode": normalize_multi_device_mode(
+            cfg.get("push_settings", {}).get("multi_device_mode")),
     }
     if message:
         payload["message"] = message
@@ -836,6 +850,8 @@ def api_create_device():
     name = str(body.get("name", "") or "").strip()
     if not name:
         return jsonify({"success": False, "error": "设备名称不能为空"}), 400
+    if name == "__all__":
+        return jsonify({"success": False, "error": "设备名称不能使用保留字 __all__"}), 400
 
     page_id, err = _device_page_id(body.get("page_id"), default=1)
     if err:
@@ -937,6 +953,8 @@ def api_update_device(name):
     new_name = str(body.get("name", old_name) or "").strip()
     if not new_name:
         return jsonify({"success": False, "error": "设备名称不能为空"}), 400
+    if new_name == "__all__":
+        return jsonify({"success": False, "error": "设备名称不能使用保留字 __all__"}), 400
     if new_name != old_name and any(
         i != idx and d.get("name") == new_name for i, d in enumerate(devices)
     ):
@@ -1040,11 +1058,17 @@ def api_run_action(action):
         "build_index": None,  # 在 start() 中动态构建命令
     }
     
-    # push 命令追加 --device（如果有）
+    # push 命令追加设备参数（支持 __all__ 推送到全部设备）
     if action in ("push_push",) and device_name:
-        allowed_async[action] = [sys.executable, "push.py", "push", "--device", device_name]
+        if device_name == "__all__":
+            allowed_async[action] = [sys.executable, "push.py", "push", "--all"]
+        else:
+            allowed_async[action] = [sys.executable, "push.py", "push", "--device", device_name]
     if action == "score_full" and device_name:
-        allowed_async[action] = [sys.executable, "score.py", "auto", "--build-index", "--push", "--device", device_name]
+        if device_name == "__all__":
+            allowed_async[action] = [sys.executable, "score.py", "auto", "--build-index", "--push", "--all"]
+        else:
+            allowed_async[action] = [sys.executable, "score.py", "auto", "--build-index", "--push", "--device", device_name]
     
     if action not in allowed_async:
         return jsonify({"success": False, "error": f"未知操作: {action}"}), 400
@@ -1441,7 +1465,9 @@ def api_today_push():
             app.logger.error(f"/api/today-push 查询评分库失败: {e}")
 
     items = []
-    for e in reversed(todays):  # 最新一次排最前
+    # 最新在前：按时间戳倒序（同一秒内保持后写入的在前）
+    ordered = sorted(reversed(todays), key=lambda x: str(x.get("ts", "")), reverse=True)
+    for e in ordered:
         rel = _norm(e.get("rel_path") or "")
         row = by_rel.get(rel) or by_name.get(os.path.basename(rel))
         items.append({
@@ -1456,6 +1482,8 @@ def api_today_push():
             "description": ((row["vlm_desc"] if row else "") or ""),
             "tags": ((row["vlm_tags"] if row else "") or ""),
             "highlights": ((row["vlm_highlights"] if row else "") or ""),
+            "mode": str(e.get("mode", "") or ""),
+            "batch_id": str(e.get("batch_id", "") or ""),
         })
 
     return jsonify({"date": today, "items": items})

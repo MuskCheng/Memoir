@@ -947,6 +947,149 @@ input[type="number"] {
   margin-bottom: 18px;
 }
 
+.today-batches {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 12px;
+}
+
+.today-batch {
+  min-width: 0;
+  padding: 12px 14px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.today-batch-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+
+.today-mode-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.7;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--muted);
+  color: var(--text-2);
+}
+
+.today-mode-tag.mode-same {
+  background: var(--accent-soft);
+  border-color: transparent;
+  color: var(--accent);
+}
+
+.today-mode-tag.mode-distinct {
+  background: var(--green-soft);
+  border-color: transparent;
+  color: var(--green);
+}
+
+.today-batch-time {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.today-batch-count {
+  color: var(--text-2);
+}
+
+.today-batch .today-push-inner {
+  margin-top: 10px;
+}
+
+.today-batch .today-thumb {
+  flex-basis: 200px;
+}
+
+.today-batch .today-thumb img {
+  height: 150px;
+}
+
+.today-device-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.today-device-label {
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+
+.today-device-badge {
+  display: inline-block;
+  max-width: 100%;
+  padding: 1px 8px;
+  font-size: 11px;
+  line-height: 1.7;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-radius: 999px;
+  overflow-wrap: anywhere;
+}
+
+.today-distinct-list {
+  display: flex;
+  flex-direction: column;
+  margin-top: 8px;
+}
+
+.today-distinct-row {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+}
+
+.today-distinct-row:first-child {
+  border-top: none;
+}
+
+.today-device-cell {
+  flex: 0 0 108px;
+  min-width: 80px;
+  padding-top: 2px;
+}
+
+.today-device-cell .today-device-badge {
+  white-space: normal;
+  word-break: break-word;
+}
+
+.today-batch .today-thumb-sm {
+  flex: 0 0 140px;
+}
+
+.today-batch .today-thumb-sm img {
+  height: 105px;
+}
+
+.today-thumb-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 90px;
+  padding: 8px;
+  font-size: 11px;
+  text-align: center;
+}
+
 .today-push-inner {
   display: flex;
   gap: 16px;
@@ -1104,6 +1247,77 @@ input[type="number"] {
   font-family: var(--font-mono);
   font-size: 11.5px;
   color: var(--text-2);
+}
+
+/* ---------- multi-device push mode ---------- */
+
+.push-mode-card {
+  margin-bottom: 14px;
+}
+
+.push-mode-segment {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin: 10px 0;
+}
+
+.push-mode-option {
+  position: relative;
+  display: block;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.push-mode-option input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.push-mode-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  transition: border-color .15s ease, background .15s ease, box-shadow .15s ease;
+}
+
+.push-mode-option:hover .push-mode-body {
+  border-color: var(--border-strong);
+}
+
+.push-mode-option input:checked + .push-mode-body {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.push-mode-option input:focus-visible + .push-mode-body {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.push-mode-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.push-mode-option input:checked + .push-mode-body .push-mode-title {
+  color: var(--accent);
+}
+
+.push-mode-desc {
+  font-size: 11.5px;
+  color: var(--text-2);
+  line-height: 1.45;
 }
 
 /* ---------- model / device lists ---------- */
@@ -2293,8 +2507,21 @@ input[type="number"] {
     grid-template-columns: 1fr;
   }
 
-  .today-thumb {
+  .today-thumb,
+  .today-batch .today-thumb {
     flex-basis: 100%;
+  }
+
+  .today-device-cell {
+    flex-basis: 100%;
+  }
+
+  .today-batch .today-thumb-sm {
+    flex-basis: 120px;
+  }
+
+  .push-mode-segment {
+    grid-template-columns: 1fr;
   }
 
   .modal-overlay {

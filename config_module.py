@@ -325,6 +325,8 @@ DEFAULT_CONFIG = {
         "page_id": 1,
         "dither": True,
         "cleanup_old_images": True,
+        # 一次推送多台设备时的选片方式：same=所有设备同一张，distinct=各选一张互不重复
+        "multi_device_mode": "same",
     },
     "logging": {
         "level": "INFO",
@@ -476,10 +478,22 @@ def _apply_env_overrides(cfg):
         cfg.setdefault("content_filter", {})["enabled"] = val in ("true", "1", "yes")
 
 
+MULTI_DEVICE_MODES = ("same", "distinct")
+
+
+def normalize_multi_device_mode(value):
+    """归一化多设备推送方式：仅 same / distinct，其余（含缺失/空/非法）回退 same"""
+    if isinstance(value, str):
+        v = value.strip().lower()
+        if v in MULTI_DEVICE_MODES:
+            return v
+    return "same"
+
+
 def sync_push_settings(cfg):
     """把 devices[0]（默认设备）同步镜像到 push_settings（向后兼容）
 
-    push_settings 中的 cleanup_old_images 等非设备字段保持不变。
+    push_settings 中的 cleanup_old_images、multi_device_mode 等非设备字段保持不变。
     """
     devices = cfg.get("devices") or []
     if not devices:
@@ -492,6 +506,7 @@ def sync_push_settings(cfg):
     ps["page_id"] = d.get("page_id", 1)
     ps["dither"] = bool(d.get("dither", True))
     ps.setdefault("cleanup_old_images", True)
+    ps["multi_device_mode"] = normalize_multi_device_mode(ps.get("multi_device_mode"))
     return cfg
 
 
@@ -647,6 +662,13 @@ def _apply_migrations(cfg):
         for key, value in _default_cf.items():
             if key not in cf:
                 cf[key] = copy.deepcopy(value)
+
+    # 多设备推送方式归一化（缺失/旧配置/非法值统一回退 same，幂等）
+    ps = cfg.setdefault("push_settings", {})
+    if not isinstance(ps, dict):
+        ps = {}
+        cfg["push_settings"] = ps
+    ps["multi_device_mode"] = normalize_multi_device_mode(ps.get("multi_device_mode"))
 
     # 默认设备镜像回 push_settings，确保旧字段与 devices 保持一致
     sync_push_settings(cfg)

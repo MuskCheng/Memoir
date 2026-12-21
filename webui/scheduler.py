@@ -565,7 +565,10 @@ def _exec_action(action_id, device="", task_id=None):
     
     # push 任务追加设备参数（如果有）
     if action_id == "push_push" and device:
-        cmd = list(cmd) + ["--device", device]
+        if device == "__all__":
+            cmd = list(cmd) + ["--all"]
+        else:
+            cmd = list(cmd) + ["--device", device]
     
     label = ACTION_LABELS.get(action_id, action_id)
     log.info(f"🔄 [定时任务] 执行: {label}" + (f" -> {device}" if device else ""))

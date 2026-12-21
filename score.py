@@ -948,7 +948,9 @@ def main():
     p_auto.add_argument("--limit", type=int, help="限制处理数量")
     p_auto.add_argument("--build-index", action="store_true", help="先建立/更新索引，再评分")
     p_auto.add_argument("--push", action="store_true", help="评分完成后自动选片推送")
-    p_auto.add_argument("--device", default="", help="指定推送设备名称")
+    push_target = p_auto.add_mutually_exclusive_group()
+    push_target.add_argument("--device", default="", help="指定推送设备名称")
+    push_target.add_argument("--all", action="store_true", help="推送到全部已配置设备")
     
     # 重试命令
     sub.add_parser("retry", help="重试失败的照片")
@@ -1057,7 +1059,9 @@ def main():
                 log.info("=" * 50)
                 log.info("评分完成，开始选片推送...")
                 push_cmd = [sys.executable, "push.py", "push"]
-                if args.device:
+                if args.all:
+                    push_cmd.append("--all")
+                elif args.device:
                     push_cmd.extend(["--device", args.device])
                 result = subprocess.run(push_cmd, capture_output=False)
                 if result.returncode != 0:

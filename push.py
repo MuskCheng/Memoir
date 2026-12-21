@@ -14,6 +14,7 @@ import os
 import sys
 import json
 import time
+import uuid
 import requests
 import sqlite3
 import logging
@@ -33,7 +34,8 @@ if sys.platform == "win32":
 
 # ─── 配置加载 ────────────────────────────────────────────────────
 from config_module import load_config, SCRIPT_DIR, CONFIG_FILE, \
-    normalize_path as _normalize_path, convert_host_path as _convert_host_path, to_relative as _to_relative
+    normalize_path as _normalize_path, convert_host_path as _convert_host_path, to_relative as _to_relative, \
+    normalize_multi_device_mode
 
 CFG = load_config()
 
@@ -114,6 +116,27 @@ def get_device_config(name=None):
             if mac and mac == query:
                 return d
     return None
+
+def _runtime_config_file():
+    """运行时配置路径：优先 DATA_DIR 下的 config.json（测试/临时目录可独立）"""
+    env_data = os.environ.get("DATA_DIR")
+    if env_data:
+        candidate = Path(env_data) / "config.json"
+        if candidate.exists():
+            return candidate
+    return CONFIG_FILE
+
+
+def get_multi_device_mode():
+    """运行时读取多设备推送方式（不做导入期常量缓存，非法值回退 same）"""
+    try:
+        cfg = load_config(_runtime_config_file())
+    except Exception as e:
+        log.warning(f"读取推送方式配置失败，回退 same: {e}")
+        cfg = CFG
+    ps = (cfg or {}).get("push_settings") or {}
+    return normalize_multi_device_mode(ps.get("multi_device_mode"))
+
 
 def get_device_list():
     """获取所有设备名称列表"""
@@ -234,10 +257,12 @@ def is_excluded(score_entry, rel_path):
     return False, ""
 
 # ─── 年份公平 + 分数加权选片 ───────────────────────────────────
-def pick_by_weighted_scores(candidates_by_year, shown_set, score_map):
+def pick_by_weighted_scores(candidates_by_year, shown_set, score_map, exclude_paths=None):
     """年份公平 + 分数加重的轮盘赌选片，返回 (file_path, shoot_date) 或 None"""
     if not candidates_by_year:
         return None
+
+    exclude_rel = {_normalize_path(p) for p in (exclude_paths or ()) if p}
 
     # 收集所有候选照片，计算加权分数
     all_candidates = []
@@ -252,6 +277,8 @@ def pick_by_weighted_scores(candidates_by_year, shown_set, score_map):
             total_photos += 1
             # 使用相对路径匹配评分数据（解决跨平台路径不一致问题）
             rel_path = _to_relative(photo_path, PHOTO_DIR)
+            if exclude_rel and _normalize_path(rel_path) in exclude_rel:
+                continue
             score_entry = path_map.get(rel_path)
             if not score_entry:
                 # 兜底：用文件名匹配（目录结构不同时）
@@ -409,8 +436,13 @@ def _push_history_file():
     data_dir = Path(os.environ.get("DATA_DIR", SCRIPT_DIR / "data"))
     return data_dir / "push_history.json"
 
-def record_push_history(rel_path, shoot_date="", device_name="", success=True):
-    """追加一条推送记录（原子写，仅保留最近 N 天）"""
+def record_push_history(rel_path, shoot_date="", device_name="", success=True,
+                        mode="single", batch_id=""):
+    """追加一条推送记录（原子写，仅保留最近 N 天）
+
+    mode: single（单设备）/ same（多设备同图）/ distinct（多设备各不同图）
+    batch_id: 同一次 push 命令启动产生的所有设备记录共享
+    """
     try:
         history_file = _push_history_file()
         history_file.parent.mkdir(parents=True, exist_ok=True)
@@ -431,6 +463,8 @@ def record_push_history(rel_path, shoot_date="", device_name="", success=True):
             "rel_path": rel_path,
             "shoot_date": shoot_date or "",
             "success": bool(success),
+            "mode": mode or "single",
+            "batch_id": batch_id or "",
         })
 
         cutoff = (datetime.now() - timedelta(days=PUSH_HISTORY_KEEP_DAYS)).isoformat()
@@ -653,9 +687,9 @@ def cleanup_old_images(project_dir):
         log.warning(f"清理旧图片失败: {e}")
 
 # ─── 主流程 ──────────────────────────────────────────────────────
-def get_history_image():
-    """主选片流程"""
-    log.info("=" * 50)
+def _select_photo(exclude_paths=None):
+    """按配置选择一张照片（跳过 exclude_paths 中的相对路径），返回 (photo, shoot_date, shown_set)"""
+    exclude_rel = {_normalize_path(p) for p in (exclude_paths or ()) if p}
     log.info("开始选片流程")
 
     # 1. 加载索引
@@ -689,9 +723,10 @@ def get_history_image():
 
     has_scores = isinstance(score_map, dict) and (score_map.get("by_path") or score_map.get("by_name"))
     if has_scores and USE_SCORE_RANKING:
-        # 使用评分加权选片
+        # 使用评分加权选片（同时排除本批次已选照片）
         log.info("使用评分加权选片")
-        result = pick_by_weighted_scores(candidates_by_year, shown_set, score_map)
+        result = pick_by_weighted_scores(
+            candidates_by_year, shown_set, score_map, exclude_paths=exclude_rel)
         if result:
             selected_photo, shoot_date = result
     else:
@@ -704,7 +739,10 @@ def get_history_image():
         excluded = 0
         for photos in candidates_by_year.values():
             for p, sd in photos:
-                entry = path_map.get(_to_relative(p, PHOTO_DIR)) or name_map.get(os.path.basename(p))
+                rel = _normalize_path(_to_relative(p, PHOTO_DIR))
+                if exclude_rel and rel in exclude_rel:
+                    continue
+                entry = path_map.get(rel) or path_map.get(_to_relative(p, PHOTO_DIR)) or name_map.get(os.path.basename(p))
                 if not entry:
                     continue
                 # 降级路径同样过滤无意义照片
@@ -726,26 +764,178 @@ def get_history_image():
         return None
 
     log.info(f"选中照片: {os.path.basename(selected_photo)}")
+    return selected_photo, shoot_date, shown_set
 
-    # 5. 处理图片
-    if not process_image(selected_photo, OUTPUT_FILE, shoot_date):
-        return None
 
-    # 6. 更新已推送记录（保存相对路径，确保跨平台兼容）
-    shown_set.add(_to_relative(selected_photo, PHOTO_DIR))
+def mark_photo_shown(rel_path):
+    """把一张已成功推送的照片写入 shown 记录"""
+    rel = _normalize_path(str(rel_path or "").strip())
+    if not rel:
+        return
+    shown_set = load_shown_set(SHOWN_FILE)
+    shown_set = {_normalize_path(_to_relative(p, PHOTO_DIR)) for p in shown_set}
+    shown_set.add(rel)
     save_shown_set(SHOWN_FILE, shown_set)
 
+
+def get_history_image(output_path=None, mark_shown=True, exclude_paths=None):
+    """主选片流程。
+
+    output_path: 处理输出路径，默认 OUTPUT_FILE
+    mark_shown: 选片处理后是否立即写入 shown 记录（多设备 distinct 需推送成功后再写）
+    exclude_paths: 本次批次已选中的相对路径集合，避免重复选片
+    """
     log.info("=" * 50)
-    return OUTPUT_FILE, _to_relative(selected_photo, PHOTO_DIR), shoot_date
+    target_output = output_path or OUTPUT_FILE
+    selected = _select_photo(exclude_paths=exclude_paths)
+    if not selected:
+        return None
+    selected_photo, shoot_date, shown_set = selected
+
+    # 5. 处理图片
+    if not process_image(selected_photo, target_output, shoot_date):
+        return None
+
+    rel_path = _to_relative(selected_photo, PHOTO_DIR)
+    # 6. 更新已推送记录（保存相对路径，确保跨平台兼容）
+    if mark_shown:
+        shown_set.add(rel_path)
+        save_shown_set(SHOWN_FILE, shown_set)
+
+    log.info("=" * 50)
+    return target_output, rel_path, shoot_date
+
+
+def resolve_target_devices(device_name="", select_all=False):
+    """解析并校验目标设备（选片前调用，失败不消耗 shown 记录）。
+
+    返回 (devices, error_message)。任一台设备缺少 MAC / API Key 都整体报错。
+    """
+    devices = _get_devices()
+    if not devices:
+        return None, "没有可用的设备配置"
+
+    if select_all:
+        targets = list(devices)
+        missing = []
+        for d in targets:
+            if (not str(d.get("device_mac", "") or "").strip()
+                    or not str(d.get("api_key", "") or "").strip()):
+                missing.append(str(d.get("name", "") or "未命名设备"))
+        if missing:
+            return None, ("以下设备缺少设备 MAC 或 API Key，已取消整批推送："
+                          + "、".join(missing))
+        return targets, None
+
+    if device_name:
+        target = get_device_config(device_name)
+        if not target:
+            return None, f"未找到设备: {device_name}"
+    else:
+        target = get_device_config()
+        if not target:
+            return None, "没有可用的设备配置"
+
+    if (not str(target.get("device_mac", "") or "").strip()
+            or not str(target.get("api_key", "") or "").strip()):
+        return None, (f"设备 '{target.get('name', '?')}' 缺少设备 MAC 或 API Key，"
+                      "无法推送")
+    return [target], None
+
+
+def _log_push_summary(mode, batch_id, results):
+    ok_count = sum(1 for r in results if r.get("success"))
+    log.info(f"多设备推送结果（方式: {mode}，批次: {batch_id}）："
+             f"成功 {ok_count}/{len(results)}")
+    for r in results:
+        status = "✅ 成功" if r.get("success") else "❌ 失败"
+        detail = r.get("error") or r.get("rel_path") or ""
+        log.info(f"  {status} | {r.get('device', '')} | {detail}")
+
+
+def push_multi_device(targets, mode, batch_id):
+    """一次推送多台设备：same=同一张照片，distinct=各选一张互不重复照片。
+
+    仅成功推送的设备写历史；失败/跳过不污染 shown 记录。返回是否全部成功。
+    """
+    results = []
+    overall_ok = True
+
+    if mode == "same":
+        selected = get_history_image(mark_shown=False)
+        if not selected:
+            log.error("选片失败，取消本批多设备推送")
+            return False
+        output_file, rel_path, shoot_date = selected
+        any_success = False
+        for device in targets:
+            name = device.get("name", "")
+            ok = push_to_device(output_file, device)
+            if ok:
+                any_success = True
+                record_push_history(rel_path, shoot_date, name, True,
+                                    mode="same", batch_id=batch_id)
+            else:
+                overall_ok = False
+                log.error(f"设备 '{name}' 推送失败，不记录推送历史")
+            results.append({
+                "device": name,
+                "success": ok,
+                "rel_path": rel_path,
+                "error": "" if ok else "推送失败",
+            })
+        if any_success:
+            mark_photo_shown(rel_path)
+        else:
+            overall_ok = False
+    else:
+        # distinct：每台设备依次选一张本批次未出现的照片
+        used_paths = set()
+        for device in targets:
+            name = device.get("name", "")
+            selected = get_history_image(mark_shown=False, exclude_paths=used_paths)
+            if not selected:
+                overall_ok = False
+                msg = "候选照片不足或选片失败，已跳过（本批次已选照片不重复）"
+                log.error(f"设备 '{name}' {msg}")
+                results.append({
+                    "device": name,
+                    "success": False,
+                    "rel_path": "",
+                    "error": msg,
+                })
+                continue
+            output_file, rel_path, shoot_date = selected
+            used_paths.add(_normalize_path(rel_path))
+            ok = push_to_device(output_file, device)
+            if ok:
+                mark_photo_shown(rel_path)
+                record_push_history(rel_path, shoot_date, name, True,
+                                    mode="distinct", batch_id=batch_id)
+            else:
+                overall_ok = False
+                log.error(f"设备 '{name}' 推送失败，不记录推送历史")
+            results.append({
+                "device": name,
+                "success": ok,
+                "rel_path": rel_path,
+                "error": "" if ok else "推送失败",
+            })
+
+    _log_push_summary(mode, batch_id, results)
+    return overall_ok
 
 # ─── CLI 入口 ────────────────────────────────────────────────────
 def main():
     parser = argparse.ArgumentParser(description="ZecTrix Note4 岁月史书推送系统 v2.0")
     sub = parser.add_subparsers(dest="command")
     
-    # 选片并推送（可选指定设备）
+    # 选片并推送（可选指定设备，或 --all 推送到全部设备）
     p = sub.add_parser("push", help="选片并推送到设备")
-    p.add_argument("--device", default="", help="设备名称（默认使用第一个）")
+    target_group = p.add_mutually_exclusive_group()
+    target_group.add_argument("--device", default="", help="设备名称或 MAC（默认使用第一个）")
+    target_group.add_argument("--all", action="store_true",
+                              help="推送到全部已配置设备（按多设备推送方式分发）")
     
     # 仅选片（不推送）
     sub.add_parser("select", help="仅选片（不推送）")
@@ -760,17 +950,27 @@ def main():
         return
     
     if args.command == "push":
-        # 先解析并校验设备，避免设备无效时仍消耗选片记录
-        device_cfg = get_device_config(args.device) if args.device else get_device_config()
-        if not device_cfg:
-            if args.device:
-                log.error(f"未找到设备: {args.device}")
-            else:
-                log.error("没有可用的设备配置")
+        batch_id = f"{datetime.now().strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:10]}"
+
+        if args.all:
+            targets, err = resolve_target_devices(select_all=True)
+            if err:
+                log.error(err)
+                sys.exit(1)
+            mode = get_multi_device_mode()
+            if mode not in ("same", "distinct"):
+                mode = "same"
+            log.info(f"📡 推送到全部设备（{len(targets)} 台），方式: "
+                     f"{'相同照片' if mode == 'same' else '不同照片'}，批次: {batch_id}")
+            ok = push_multi_device(targets, mode, batch_id)
+            sys.exit(0 if ok else 1)
+
+        # 单台设备：先解析并校验设备，避免设备无效时仍消耗选片记录
+        targets, err = resolve_target_devices(args.device or "", select_all=False)
+        if err:
+            log.error(err)
             sys.exit(1)
-        if not device_cfg.get("device_mac") or not device_cfg.get("api_key"):
-            log.error(f"设备 '{device_cfg.get('name', '?')}' 缺少设备 MAC 或 API Key，无法推送")
-            sys.exit(1)
+        device_cfg = targets[0]
 
         result = get_history_image()
         if result:
@@ -778,7 +978,8 @@ def main():
             log.info(f"选片成功: {output_file}")
             # 推送
             if push_to_device(output_file, device_cfg):
-                record_push_history(photo_rel, photo_date, device_cfg.get("name", ""))
+                record_push_history(photo_rel, photo_date, device_cfg.get("name", ""),
+                                    True, mode="single", batch_id=batch_id)
             else:
                 log.error("推送失败，不记录推送历史")
                 sys.exit(1)

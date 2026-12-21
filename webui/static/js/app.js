@@ -231,12 +231,25 @@ function getConfigFieldIds() {
   ];
 }
 
+function getMultiDeviceMode() {
+  var checked = document.querySelector('input[name="cfg-multi-device-mode"]:checked');
+  return checked && checked.value === 'distinct' ? 'distinct' : 'same';
+}
+
+function setMultiDeviceMode(mode) {
+  var want = mode === 'distinct' ? 'distinct' : 'same';
+  document.querySelectorAll('input[name="cfg-multi-device-mode"]').forEach(function (el) {
+    el.checked = (el.value === want);
+  });
+}
+
 function readConfigFormState() {
   var state = {};
   getConfigFieldIds().forEach(function (id) {
     var el = document.getElementById(id);
     if (el) state[id] = el.value;
   });
+  state.__multiDeviceMode = getMultiDeviceMode();
   return state;
 }
 
@@ -248,6 +261,7 @@ function configFormMatchesBaseline() {
     var id = ids[i];
     if (current[id] !== configBaseline[id]) return false;
   }
+  if (current.__multiDeviceMode !== configBaseline.__multiDeviceMode) return false;
   return true;
 }
 
@@ -274,6 +288,9 @@ function bindConfigDirtyTracking() {
     var el = document.getElementById(id);
     if (!el) return;
     el.addEventListener('input', markConfigDirty);
+    el.addEventListener('change', markConfigDirty);
+  });
+  document.querySelectorAll('input[name="cfg-multi-device-mode"]').forEach(function (el) {
     el.addEventListener('change', markConfigDirty);
   });
 }
@@ -313,6 +330,7 @@ function loadConfig() {
       document.getElementById('cfg-num_thread').value = v(['ollama', 'num_thread'], 4);
       document.getElementById('cfg-min_score').value = v(['scoring', 'min_score_threshold'], 0);
       document.getElementById('cfg-decay').value = v(['scoring', 'decay_factor'], 0.15);
+      setMultiDeviceMode(v(['push_settings', 'multi_device_mode'], 'same'));
 
       var currentModel = v(['ollama', 'model'], '');
       var sel = document.getElementById('cfg-ollama-model');
@@ -331,6 +349,7 @@ function loadConfig() {
 
   loadModels();
   loadDeviceManager();
+  loadDevices();
   return request;
 }
 
@@ -361,6 +380,9 @@ function saveConfig() {
     scoring: {
       min_score_threshold: num('cfg-min_score'),
       decay_factor: parseFloat(path('cfg-decay')) || 0.15
+    },
+    push_settings: {
+      multi_device_mode: getMultiDeviceMode()
     }
   };
 
@@ -870,6 +892,135 @@ function stopProgressPolling() {
 
 /* ---------- today push ---------- */
 
+function todayModeInfo(mode) {
+  if (mode === 'same') return { label: '相同照片', cls: 'mode-same' };
+  if (mode === 'distinct') return { label: '不同照片', cls: 'mode-distinct' };
+  return { label: '单设备', cls: 'mode-single' };
+}
+
+function todayThumbHtml(item, small) {
+  var cls = 'today-thumb' + (small ? ' today-thumb-sm' : '');
+  if (item.file_hash) {
+    return '<div class="' + cls + '"><img src="/api/photo/thumb?hash=' +
+      encodeURIComponent(item.file_hash) +
+      '" loading="lazy" alt="" onerror="this.parentElement.style.display=\'none\'"></div>';
+  }
+  return '<div class="' + cls + '"><div class="empty-state today-thumb-empty">无缩略图</div></div>';
+}
+
+function todayInfoHtml(item, includeDevice, deviceItems) {
+  var scoreClass = item.score == null ? ''
+    : item.score >= 8 ? 'score-high'
+    : item.score >= 6 ? 'score-mid' : 'score-low';
+
+  var meta = [];
+  if (includeDevice && item.device) meta.push(escapeHtml(item.device));
+  if (item.shoot_date) meta.push(escapeHtml(item.shoot_date));
+  if (item.scene) meta.push(escapeHtml(sceneLabel(item.scene)));
+
+  var html = '<div class="today-info">' +
+    '<div class="today-title-row">' +
+      '<div class="today-filename">' + escapeHtml(item.file_name || '') + '</div>' +
+      '<div class="today-score ' + scoreClass + '">' +
+        (item.score != null ? Number(item.score).toFixed(1) : '-') + '</div>' +
+    '</div>' +
+    (meta.length ? '<div class="today-meta">' + meta.join(' · ') + '</div>' : '');
+
+  if (deviceItems && deviceItems.length) {
+    var names = [];
+    deviceItems.forEach(function (it) {
+      if (it.device && names.indexOf(it.device) === -1) names.push(it.device);
+    });
+    if (names.length) {
+      html += '<div class="today-device-badges">' +
+        '<span class="today-device-label">推送设备</span>' +
+        names.map(function (n) {
+          return '<span class="today-device-badge">' + escapeHtml(n) + '</span>';
+        }).join('') +
+      '</div>';
+    }
+  }
+
+  html +=
+    (item.description ? '<div class="today-desc">' + escapeHtml(item.description) + '</div>' : '') +
+    (item.tags ? '<div class="today-note">标签：' + escapeHtml(item.tags) + '</div>' : '') +
+    (item.highlights ? '<div class="today-note">亮点：' + escapeHtml(item.highlights) + '</div>' : '') +
+    (!item.matched && item.file_name
+      ? '<div class="today-note result-error">评分库中未找到该照片的识别信息</div>'
+      : '') +
+    '</div>';
+  return html;
+}
+
+function buildTodayGroups(items) {
+  var groups = [];
+  var byBatch = {};
+  items.forEach(function (item) {
+    var bid = item.batch_id || '';
+    if (bid) {
+      if (!byBatch[bid]) {
+        byBatch[bid] = { batchId: bid, items: [], time: item.ts || '', mode: '' };
+        groups.push(byBatch[bid]);
+      }
+      var g = byBatch[bid];
+      g.items.push(item);
+      if (!g.mode && (item.mode === 'same' || item.mode === 'distinct')) g.mode = item.mode;
+    } else {
+      // 旧记录（无 batch_id）每条独立成组
+      groups.push({ batchId: '', items: [item], time: item.ts || '', mode: item.mode || '' });
+    }
+  });
+  groups.forEach(function (g) {
+    if (g.mode === 'same' || g.mode === 'distinct') {
+      // 同批次在 API 中按最新记录优先返回，组内还原为推送顺序
+      g.items.reverse();
+    }
+  });
+  return groups;
+}
+
+function renderTodayGroup(group) {
+  var mode = group.mode === 'same' || group.mode === 'distinct' ? group.mode : 'single';
+  var modeInfo = todayModeInfo(mode);
+  var first = group.items[0];
+  var timeLabel = group.time ? group.time.slice(11, 16) : '';
+
+  var head = '<div class="today-batch-head">' +
+    '<span class="today-mode-tag ' + modeInfo.cls + '">' + modeInfo.label + '</span>' +
+    (timeLabel ? '<span class="today-batch-time">' + escapeHtml(timeLabel) + '</span>' : '') +
+    (mode === 'same' || mode === 'distinct'
+      ? '<span class="today-batch-count">' + group.items.length + ' 台设备</span>'
+      : '') +
+  '</div>';
+
+  if (mode === 'distinct') {
+    var rows = group.items.map(function (item) {
+      return '<div class="today-distinct-row">' +
+        '<div class="today-device-cell"><span class="today-device-badge">' +
+          escapeHtml(item.device || '未知设备') + '</span></div>' +
+        todayThumbHtml(item, true) +
+        todayInfoHtml(item, false) +
+      '</div>';
+    }).join('');
+    return '<div class="today-batch mode-distinct-batch">' + head +
+      '<div class="today-distinct-list">' + rows + '</div></div>';
+  }
+
+  if (mode === 'same') {
+    return '<div class="today-batch mode-same-batch">' + head +
+      '<div class="today-push-inner">' +
+        todayThumbHtml(first, false) +
+        todayInfoHtml(first, false, group.items) +
+      '</div></div>';
+  }
+
+  return '<div class="today-batch mode-single-batch">' + head +
+    '<div class="today-push-inner">' +
+      todayThumbHtml(first, false) +
+      todayInfoHtml(first, true) +
+    '</div></div>';
+}
+
 function loadTodayPush() {
   var body = document.getElementById('today-push-body');
   if (!body) return;
@@ -877,44 +1028,23 @@ function loadTodayPush() {
     .then(function (r) { return r.json(); })
     .then(function (data) {
       var items = data.items || [];
-      document.getElementById('today-push-meta').textContent =
-        items.length ? '共 ' + items.length + ' 次推送' : '';
+      var deviceNames = [];
+      items.forEach(function (it) {
+        if (it.device && deviceNames.indexOf(it.device) === -1) deviceNames.push(it.device);
+      });
+      document.getElementById('today-push-meta').textContent = items.length
+        ? '共 ' + items.length + ' 次推送' +
+          (deviceNames.length > 1 ? ' · ' + deviceNames.length + ' 台设备' : '')
+        : '';
       if (!items.length) {
         body.innerHTML = '<div class="empty-state">今日尚未推送</div>';
         return;
       }
 
-      var p = items[0];
-      var scoreClass = p.score == null ? ''
-        : p.score >= 8 ? 'score-high'
-        : p.score >= 6 ? 'score-mid' : 'score-low';
-      var thumb = p.file_hash
-        ? '<div class="today-thumb"><img src="/api/photo/thumb?hash=' +
-            encodeURIComponent(p.file_hash) +
-            '" loading="lazy" alt="" onerror="this.parentElement.style.display=\'none\'"></div>'
-        : '<div class="today-thumb"><div class="empty-state">无缩略图</div></div>';
-
-      var meta = [];
-      if (p.ts) meta.push(p.ts.slice(11, 16));
-      if (p.device) meta.push(escapeHtml(p.device));
-      if (p.shoot_date) meta.push(escapeHtml(p.shoot_date));
-      if (p.scene) meta.push(escapeHtml(sceneLabel(p.scene)));
-
-      body.innerHTML = '<div class="today-push-inner">' + thumb +
-        '<div class="today-info">' +
-          '<div class="today-title-row">' +
-            '<div class="today-filename">' + escapeHtml(p.file_name || '') + '</div>' +
-            '<div class="today-score ' + scoreClass + '">' +
-              (p.score != null ? Number(p.score).toFixed(1) : '-') + '</div>' +
-          '</div>' +
-          '<div class="today-meta">' + meta.join(' · ') + '</div>' +
-          (p.description ? '<div class="today-desc">' + escapeHtml(p.description) + '</div>' : '') +
-          (p.tags ? '<div class="today-note">标签：' + escapeHtml(p.tags) + '</div>' : '') +
-          (p.highlights ? '<div class="today-note">亮点：' + escapeHtml(p.highlights) + '</div>' : '') +
-          (!p.matched && p.file_name
-            ? '<div class="today-note result-error">评分库中未找到该照片的识别信息</div>'
-            : '') +
-        '</div></div>';
+      var groups = buildTodayGroups(items);
+      body.innerHTML = '<div class="today-batches">' +
+        groups.map(renderTodayGroup).join('') +
+      '</div>';
     })
     .catch(function () {
       body.innerHTML = '<div class="empty-state result-error">加载失败</div>';
@@ -1383,6 +1513,8 @@ function loadDevices() {
     .then(function (data) {
       var list = data.configs || [];
       var defaultName = data.default_name || (list[0] ? list[0].name : '');
+      var pushMode = data.push_mode === 'distinct' ? 'distinct' : 'same';
+      var modeLabel = pushMode === 'distinct' ? '不同照片' : '相同照片';
       var selected = defaultName;
       if (!list.some(function (d) { return d.name === selected; })) {
         selected = '';
@@ -1392,14 +1524,35 @@ function loadDevices() {
       pairs.forEach(function (pair) {
         var sel = pair.sel;
         var label = pair.label;
-        sel.innerHTML = '<option value="">选择设备...</option>';
+        var previous = sel.value;
+        sel.innerHTML = '';
+        var hasAll = list.length >= 2;
+        if (hasAll) {
+          var allOpt = document.createElement('option');
+          allOpt.value = '__all__';
+          allOpt.textContent = '全部设备（' + list.length + ' 台，当前方式：' + modeLabel + '）';
+          sel.appendChild(allOpt);
+        }
         list.forEach(function (d) {
           var opt = document.createElement('option');
           opt.value = d.name;
           opt.textContent = d.name + (d.name === defaultName ? '（默认）' : '');
           sel.appendChild(opt);
         });
-        if (selected) sel.value = selected;
+        if (!list.length) {
+          sel.innerHTML = '<option value="">选择设备...</option>';
+        } else {
+          var hasPrevious = previous && Array.from(sel.options).some(function (o) {
+            return o.value === previous;
+          });
+          if (hasPrevious) {
+            sel.value = previous;
+          } else if (hasAll) {
+            sel.value = '__all__';
+          } else if (selected) {
+            sel.value = selected;
+          }
+        }
         updatePushDeviceLabel(sel, label);
         if (!sel.dataset.deviceLabelBound) {
           sel.dataset.deviceLabelBound = '1';
@@ -1565,7 +1718,8 @@ function renderTaskList(tasks) {
       : t.schedule_type;
     var nextRun = t.next_run ? new Date(t.next_run).toLocaleString('zh-CN') : '—';
     var lastRun = t.last_run ? new Date(t.last_run).toLocaleString('zh-CN') : '从未执行';
-    var device = t.device ? escapeHtml(t.device) : '默认设备';
+    var device = !t.device ? '默认设备'
+      : (t.device === '__all__' ? '全部设备' : escapeHtml(t.device));
 
     return '<div class="task-item">' +
       '<div class="task-icon">' + icon + '</div>' +
@@ -1670,10 +1824,17 @@ function openTaskModal(taskData) {
   fetch('/api/devices').then(function (r) { return r.json(); }).then(function (d) {
     var list = d.configs || [];
     var defaultName = d.default_name || (list[0] ? list[0].name : '');
+    var includeAll = list.length >= 2 || !!(taskData && taskData.device === '__all__');
     devSel.innerHTML = '';
     if (!list.length) {
       devSel.innerHTML = '<option value="">默认设备</option>';
     } else {
+      if (includeAll) {
+        var allOpt = document.createElement('option');
+        allOpt.value = '__all__';
+        allOpt.textContent = '全部设备（按多设备推送方式）';
+        devSel.appendChild(allOpt);
+      }
       list.forEach(function (dev) {
         var opt = document.createElement('option');
         opt.value = dev.name;
@@ -1686,7 +1847,8 @@ function openTaskModal(taskData) {
       fallback = (list.find(function (dev) { return dev.device_mac; }) || list[0] || {}).name || '';
     }
     var want = (taskData && taskData.device) ? taskData.device : fallback;
-    if (want && list.some(function (dev) { return dev.name === want; })) devSel.value = want;
+    if (want === '__all__' && includeAll) devSel.value = '__all__';
+    else if (want && list.some(function (dev) { return dev.name === want; })) devSel.value = want;
     else if (fallback) devSel.value = fallback;
   }).catch(function () {});
 
