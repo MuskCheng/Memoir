@@ -35,6 +35,9 @@ config.json
 # Claude
 .claude/
 
+# WorkBuddy
+.workbuddy/
+
 # 编辑器
 .vscode/
 .idea/

@@ -396,6 +396,7 @@ docker compose run --rm -v $(pwd)/results.jsonl:/data/results.jsonl memoir score
 
 > 浏览器管理界面，支持 Docker 和本地 PC 两种运行方式。
 > 评分过程中提供实时进度条、断点续传，关闭浏览器不丢失进度。
+> 界面为「墨纸 Ink & Paper」双主题：默认浅色纸感，侧栏底部切换深色并记忆；左侧导航按「总览 / 自动化 / 系统」分组，移动端为抽屉导航。
 
 ### 启动方式
 
@@ -422,9 +423,10 @@ python webui/app.py
 | 页面 | 功能 |
 |------|------|
 | 📊 面板 | 系统概览 + **实时进度条**（评分时自动弹出，含 8 项统计指标） |
+| 🖼️ 已评分 | 缩略图卡片浏览评分结果，按评分排序 / 场景筛选（中文显示）/ 搜索 |
 | ⏰ 定时任务 | 创建/编辑/启用/禁用定时计划任务 |
-| ⚙️ 配置 | 在线编辑 `config.json` 所有参数，自动从 Ollama 拉取可用模型列表 |
-| 📋 日志 | 查看最近 200 行运行日志，快速定位问题 |
+| ⚙️ 配置 | 分段标签（路径 / AI 模型 / 推送设备 / 评分）在线编辑，底部粘性保存栏；支持多设备管理与「从云端获取」设备 |
+| 📋 日志 | 实时日志，支持搜索、级别筛选、自动刷新与复制 |
 | 🔧 操作 | 一键执行增量评分、选片、推送等操作，无需命令 |
 
 ### 断点续传与去重
@@ -484,9 +486,20 @@ wc -l /path/to/index.txt
     "base_url": "http://localhost:11434",
     "model": "qwen3.5:4b",
     "num_thread": 0
-  }
+  },
+  "devices": [
+    {
+      "name": "客厅 Note4",
+      "device_mac": "AA:BB:CC:DD:EE:FF",
+      "api_key": "zt_xxx",
+      "page_id": 1,
+      "bit_depth": 1
+    }
+  ]
 }
 ```
+
+> 设备以 `devices` 数组为准，**第一台即默认设备**；`push_settings` 仅作旧版单设备配置的兼容镜像，加载时自动迁移。多设备可继续往数组里追加，CLI 用 `--device "设备名或MAC"` 指定；`bit_depth: 4` 为 16 灰阶（固件需 ≥3.7.9）。
 
 ### 第四步：启动 Web UI（核心操作）
 
@@ -561,7 +574,7 @@ python webui/app.py
 
 # 浏览器操作：
 # ① 「操作」→「增量评分」→ 面板看进度（每天几分钟）
-# ② 「操作」→「选片并推送」→ 推送到 ZecTrix Note4
+# ② 「操作」→「选片并推送」→ 选择设备后推送到 ZecTrix Note4
 ```
 
 ---
@@ -752,7 +765,7 @@ docker compose run --rm -v $(pwd)/results.jsonl:/data/results.jsonl \
 # 增量评分（只处理新增照片，通常几分钟）
 docker compose run --rm memoir score.py run
 
-# 选片推送
+# 选片推送（默认第一台设备；多设备可加 --device "设备名或MAC"）
 docker compose run --rm memoir push.py push
 ```
 

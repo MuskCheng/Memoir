@@ -11,7 +11,7 @@
 | 特性 | 说明 |
 |------|------|
 | 🌐 **浏览器管理** | 无需学习命令行，打开浏览器即可操作全部功能 |
-| 🎨 **赛博朋克控制台** | NEON OS 深色主题：霓虹辉光、HUD 切角按钮、SVG 矢量图标 |
+| 🎨 **墨纸双主题** | 「墨纸 Ink & Paper」界面：默认浅色纸感，侧栏底部可切换深色主题并记住选择；移动端抽屉导航 |
 | 🤖 **AI 识图评分** | 基于 qwen3.5:4b 理解照片内容，输出评分/描述/场景/主体/景别/回忆价值 |
 | ⚡ **一键全流程** | 点一次按钮完成「建索引 + AI 评分 + 选片推送」，无需分步操作 |
 | 📑 **首次启动引导** | 首次运行自动弹出设置向导，引导配置路径、建索引、创建定时任务 |
@@ -24,6 +24,8 @@
 | 🚀 **断点续传** | 哈希去重 + SQLite 数据库，中断后自动跳过已处理照片 |
 | 🐳 **Docker 一行启动** | 支持 NAS 部署、GPU 加速 |
 | 📡 **极趣云推送** | Web UI 点一下直接推送到 ZecTrix Note4 设备 |
+| 🖥️ **多设备管理** | 设备卡片列表管理多台 Note4：添加/编辑/删除/设为默认，支持「从云端获取」账号下设备一键预填 |
+| 🌗 **16 灰阶推图** | 每台设备可选 1-bit 黑白（默认）或 4-bit 16 灰阶显示（Note4 固件需 ≥3.7.9） |
 
 ---
 
@@ -67,6 +69,8 @@ docker compose exec ollama ollama pull qwen3.5:4b
 ## 🌐 浏览器管理（主推操作方式）
 
 Memoir 的所有功能都可以通过浏览器完成，无需接触命令行。
+
+界面采用「墨纸 Ink & Paper」双主题：默认浅色纸感主题，侧栏底部可切换深浅主题，选择保存在浏览器 `localStorage`（键 `memoir-theme`）。左侧导航按「总览（面板/已评分）/ 自动化（定时任务/操作）/ 系统（健康检查/日志/配置/关于）」分组；移动端自动收起为抽屉导航。
 
 ### 首次启动
 
@@ -114,7 +118,7 @@ Memoir 的所有功能都可以通过浏览器完成，无需接触命令行。
 
 ### 🖼️ 已评分 — 浏览评分结果
 
-「🖼️ 已评分」页面可按评分排序、按场景筛选、搜索照片，浏览所有已评分照片和 AI 生成的描述。
+「🖼️ 已评分」页面以缩略图卡片展示已评分照片，可按评分排序、按场景筛选、搜索照片并查看 AI 生成的描述；场景以中文显示（筛选值仍为英文键）。
 
 ### ⏰ 定时任务 — 设置自动运行
 
@@ -132,9 +136,9 @@ Memoir 的所有功能都可以通过浏览器完成，无需接触命令行。
 
 ### ⚙️ 配置
 
-所有配置可在浏览器中在线编辑：照片目录、Ollama 地址/模型/线程数、推送设备等。页面整体为圆角矩形风格；已去掉原来的「当前配置预览」JSON 块，配置即改即存。
+所有配置可在浏览器中在线编辑：路径、AI 模型、推送设备、评分。配置页分为「路径 / AI 模型 / 推送设备 / 评分」四个分段标签；页面底部有粘性保存栏，仅当存在未保存修改时才出现，可一键保存或重置。已去掉原来的「当前配置预览」JSON 块。
 
-「🤖 Ollama 配置」区分**选模型**和**取模型**两步：
+「🤖 AI 模型」标签区分**选模型**和**取模型**两步：
 
 | 区域 | 说明 |
 |------|------|
@@ -143,11 +147,19 @@ Memoir 的所有功能都可以通过浏览器完成，无需接触命令行。
 | **自定义模型** | 手动填写**准确的模型名称**（须与 Ollama 仓库完全一致，含冒号后的尺寸），点「拉取」即向 Ollama 发送指令；名称格式会在服务端校验，填错立即报错 |
 | **拉取进度** | 有任务时出现进度条（百分比 + 当前阶段），3 秒刷新一次，启动自检触发的自动拉取同样显示在这里 |
 
+「📡 推送设备」标签以设备卡片列表管理多台 Note4：
+
+- 每台设备字段：名称（唯一）、设备 MAC、API Key、API 地址、页面（1–5）、抖动（dither）、显示模式（黑白 1-bit 默认 / 16 灰阶 4-bit）
+- **第一台设备即默认设备**；每张卡片支持 编辑 / 删除 / 设为默认
+- **从云端获取**：调用极趣云 `GET https://cloud.zectrix.com/open/v1/devices`（请求头 `X-API-Key`），列出账号下的设备（`deviceId` / `alias` / `board`），点击即可预填到添加表单
+- **删除规则**：被定时任务引用的设备禁止删除；至少保留一台设备；设备改名会同步更新定时任务里的设备引用
+- 设备以 `config.json` 的 `devices` 数组为唯一来源，`push_settings` 仅作旧版单设备配置的兼容镜像，加载时自动迁移
+
 ### 📋 日志
 
 浏览器中实时查看运行日志，最新在前，无需翻到底部。日志框**铺满页面宽度**，随浏览器窗口自适应（高度也随视口伸缩），日志行自动换行不产生横向滚动。
 
-已自动过滤两类噪声：HTTP 访问日志（太吵）、以及非 HTTP 流量探测产生的 `Bad request version / syntax` 400（用 `https://` 访问 5000 端口、端口扫描等，与本服务无关）。每 50 次探测会留一条汇总记录，便于发现异常访问。
+已自动过滤两类噪声：HTTP 访问日志（太吵）、以及非 HTTP 流量探测产生的 `Bad request version / syntax` 400（用 `https://` 访问 5000 端口、端口扫描等，与本服务无关）。每 50 次探测会留一条汇总记录，便于发现异常访问。日志页支持关键词搜索、级别筛选、自动刷新开关与一键复制；弹窗均支持 Esc 或点击遮罩关闭。
 
 ### ℹ️ 关于
 
@@ -183,6 +195,20 @@ memoir/
     └── push_history.json  #   推送历史（面板"今日推送"卡片）
 ```
 
+### 更新 / 重建镜像
+
+更新代码后，前端静态资源（`webui/static/`）和模板都打包在镜像内，需要重新构建 `webui` 镜像才能生效：
+
+```bash
+git pull
+docker compose build webui && docker compose up -d webui
+# 或一步完成全部服务：
+docker compose up -d --build
+```
+
+- 前端为本地静态文件（`webui/static/css/app.css` + `webui/static/js/app.js`），零构建、无外部 CDN/在线字体，随镜像打包
+- `/data` 卷里的 `config.json` 会保留，启动时自动迁移到新的多设备模型（旧 `push_settings` 迁移为 `devices[0]`），无需手动改配置
+
 ### 环境变量
 
 可通过环境变量覆盖配置，无需手动编辑 config.json：
@@ -192,8 +218,8 @@ memoir/
 | `OLLAMA_BASE_URL` | `http://ollama:11434` | Ollama 服务地址 |
 | `OLLAMA_MODEL` | `qwen3.5:4b` | AI 模型 |
 | `CPU_THREADS` | `0`（自动检测）| CPU 线程数 |
-| `API_KEY` | — | 极趣云 API Key |
-| `DEVICE_MAC` | — | 设备 MAC 地址 |
+| `API_KEY` | — | 极趣云 API Key（仅作用于默认设备 `devices[0]` 与 `push_settings`） |
+| `DEVICE_MAC` | — | 设备 MAC 地址（仅作用于默认设备 `devices[0]` 与 `push_settings`） |
 | `PHOTO_DIR` | `/photos` | 照片目录 |
 | `DATA_DIR` | `/data` | 数据目录 |
 | `FILTER_ENABLED` | `true` | 是否启用规则过滤 |
@@ -228,9 +254,45 @@ memoir/
   },
   "devices": [
     {
+      "name": "客厅 Note4",                 // 显示名称，唯一
+      "device_mac": "AA:BB:CC:DD:EE:FF",   // 设备 MAC 地址
+      "api_key": "zt_xxx",                 // 极趣云 API Key
+      "api_base": "https://cloud.zectrix.com/open/v1/devices",
+      "page_id": 1,                        // 推送页面（1–5）
+      "dither": true,                      // 1-bit 模式下的抖动；16 灰阶模式无效
+      "bit_depth": 1                       // 1=黑白 1-bit（默认），4=16 灰阶
+    }
+  ]
+}
+```
+
+> - `devices` 数组是**唯一的设备来源**，每项字段：`name`（唯一）、`device_mac`、`api_key`、`api_base`、`page_id`（1–5）、`dither`、`bit_depth`（1 或 4，默认 1）
+> - **第一台设备**（`devices[0]`）为默认设备；不指定设备时推送到默认设备
+> - `push_settings` 仅作为旧版单设备配置的兼容镜像：加载时自动把旧配置迁移到 `devices[0]`，保存默认设备时同步更新；`cleanup_old_images` 等非设备字段仍保留在其中
+> - 环境变量 `API_KEY` / `DEVICE_MAC` 只作用于默认设备（`devices[0]`）和 `push_settings`，不会影响其他设备
+
+多设备示例：
+
+```json
+{
+  "devices": [
+    {
       "name": "客厅 Note4",
-      "device_mac": "20:6E:...",
-      "api_key": "zt_..."
+      "device_mac": "AA:BB:CC:DD:EE:FF",
+      "api_key": "zt_xxx",
+      "api_base": "https://cloud.zectrix.com/open/v1/devices",
+      "page_id": 1,
+      "dither": true,
+      "bit_depth": 1
+    },
+    {
+      "name": "书房 Note4",
+      "device_mac": "11:22:33:44:55:66",
+      "api_key": "zt_xxx",
+      "api_base": "https://cloud.zectrix.com/open/v1/devices",
+      "page_id": 2,
+      "dither": false,
+      "bit_depth": 4
     }
   ]
 }
@@ -257,6 +319,15 @@ Memoir 在选片之后、裁切缩放之前会按这个标签把照片旋转到�
 
 Docker 部署也可用环境变量 `EXIF_AUTO_ROTATE=false` 关闭。
 
+### 🌗 16 灰阶显示（bitDepth=4）
+
+把设备配置的 `bit_depth` 设为 `4`（或在 WebUI 添加/编辑设备时选择「16 灰阶 4-bit」）：
+
+- **固件要求**：Note4 固件需 **≥3.7.9**
+- **行为差异**：`bit_depth=4` 时推送请求带 `bitDepth=4`；`bit_depth=1`（默认）不发送 `bitDepth`，与原 1-bit 请求一致
+- **抖动**：16 灰阶模式下 `dither` 无效，云端始终抖动
+- **失败排查**：推送失败时日志会带 HTTP 状态码与响应体摘要，可在「📋 日志」中查看响应体，最常见原因是固件版本过低
+
 ---
 
 ## 📖 CLI 命令（进阶用户）
@@ -282,8 +353,15 @@ python score.py run
 python score.py rescore
 python score.py rescore --all
 
-# 选片并推送
+# 选片并推送（默认推送到第一台设备）
 python push.py push
+
+# 指定设备：按设备名匹配，找不到时按 MAC（大小写不敏感）兜底
+python push.py push --device "客厅 Note4"
+python push.py push --device AA:BB:CC:DD:EE:FF
+
+# 一键全流程指定设备（行为一致）
+python score.py auto --push --device "书房 Note4"
 
 # 查看统计
 python score.py stats
@@ -297,6 +375,8 @@ python score.py search 风景
 # 重试失败照片
 python score.py retry
 ```
+
+> `--device` 找不到匹配设备，或该设备缺少 MAC / API Key 时会明确报错并以非 0 退出，**不会**回退到第一台设备；不传 `--device` 才使用默认设备（`devices[0]`）。
 
 ### 🧹 无意义照片过滤
 
@@ -369,7 +449,10 @@ memoir/
 │   ├── app.py               #   Flask 后端
 │   ├── health.py             #   启动自检 + 环境检测
 │   ├── scheduler.py          #   定时任务
-│   └── templates/index.html  #   单页管理界面
+│   ├── static/
+│   │   ├── css/app.css       #   墨纸双主题样式
+│   │   └── js/app.js         #   前端交互逻辑
+│   └── templates/index.html  #   页面结构骨架
 └── docs/
     └── local-operation-guide.md  # 大批量照片处理指南
 ```
