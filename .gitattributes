@@ -1,0 +1,4 @@
+# fnOS 生命周期脚本与构建脚本必须保持 LF 换行（Windows 检出时不转换 CRLF）
+fnos/cmd/* text eol=lf
+fnos/wizard/* text eol=lf
+scripts/*.sh text eol=lf
