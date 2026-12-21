@@ -1065,15 +1065,15 @@ function renderTodayGroup(group) {
 
   if (mode === 'same') {
     return '<div class="today-batch mode-same-batch">' + head +
-      '<div class="today-push-inner today-hero">' +
-        todayThumbHtml(first, false) +
+      '<div class="today-push-inner today-compact">' +
+        todayThumbHtml(first, true) +
         todayInfoHtml(first, false, group.items) +
       '</div></div>';
   }
 
   return '<div class="today-batch mode-single-batch">' + head +
-    '<div class="today-push-inner today-hero">' +
-      todayThumbHtml(first, false) +
+    '<div class="today-push-inner today-compact">' +
+      todayThumbHtml(first, true) +
       todayInfoHtml(first, true) +
     '</div></div>';
 }

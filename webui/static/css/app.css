@@ -1090,10 +1090,9 @@ input[type="number"] {
   margin-top: 12px;
 }
 
-/* 相同照片 / 单设备：照片作为主视觉，信息在下方 */
-.today-hero {
-  flex-direction: column;
-  align-items: stretch;
+/* 今日推送统一行式布局：左小图 + 右信息（相同照片 / 不同照片 / 单设备） */
+.today-compact {
+  align-items: flex-start;
   gap: 14px;
 }
 
@@ -1113,36 +1112,12 @@ input[type="number"] {
   object-fit: cover;
 }
 
-.today-hero .today-thumb {
-  flex: none;
-  width: 100%;
-  border: 0;
-  border-radius: var(--radius-lg);
-}
-
-.today-hero .today-thumb img {
-  height: auto;
-  max-height: 420px;
-  aspect-ratio: 3 / 2;
-  object-fit: cover;
-}
-
-.today-hero .today-thumb-empty {
-  min-height: 200px;
-  aspect-ratio: 3 / 2;
-}
-
 .today-info {
   display: flex;
   flex: 1;
   min-width: 220px;
   flex-direction: column;
   gap: 6px;
-}
-
-.today-hero .today-info {
-  min-width: 0;
-  gap: 8px;
 }
 
 .today-title-row {
@@ -1178,10 +1153,6 @@ input[type="number"] {
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
-}
-
-.today-hero .today-desc {
-  -webkit-line-clamp: 3;
 }
 
 .today-note {
@@ -1224,12 +1195,15 @@ input[type="number"] {
 
 .today-batch .today-thumb-sm {
   flex: 0 0 180px;
+  width: 180px;
+  aspect-ratio: 4 / 3;
   border-radius: var(--radius-md);
 }
 
 .today-batch .today-thumb-sm img {
-  height: auto;
-  aspect-ratio: 4 / 3;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
 }
 
 .today-thumb-fallback {
@@ -1246,13 +1220,9 @@ input[type="number"] {
   display: flex;
 }
 
-.today-hero .today-thumb-fallback {
-  min-height: 220px;
-  aspect-ratio: 3 / 2;
-}
-
 .today-batch .today-thumb-sm .today-thumb-fallback {
-  min-height: 120px;
+  min-height: 0;
+  height: 100%;
 }
 
 .today-thumb-empty {
@@ -2958,11 +2928,6 @@ input[type="number"] {
 
   .gallery-grid {
     columns: 1;
-  }
-
-  .today-hero .today-thumb img {
-    aspect-ratio: 4 / 3;
-    max-height: 300px;
   }
 
   .drawer {
