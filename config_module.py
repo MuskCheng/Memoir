@@ -183,6 +183,9 @@ def ensure_photo_scores_columns(conn):
             pass
     return added
 
+# 极趣云设备列表默认接口地址
+DEFAULT_API_BASE = "https://cloud.zectrix.com/open/v1/devices"
+
 # ─── 默认配置 ──────────────────────────────────────────────────
 DEFAULT_CONFIG = {
     "project_name": "Memoir - ZecTrix Note4",
@@ -311,13 +314,13 @@ DEFAULT_CONFIG = {
             "api_key": "",
             "dither": True,
             "page_id": 1,
-            "api_base": "https://cloud.zectrix.com/open/v1/devices"
+            "api_base": DEFAULT_API_BASE
         }
     ],
     "push_settings": {
         "device_mac": "",
         "api_key": "",
-        "api_base": "https://cloud.zectrix.com/open/v1/devices",
+        "api_base": DEFAULT_API_BASE,
         "page_id": 1,
         "dither": True,
         "cleanup_old_images": True,
@@ -440,16 +443,16 @@ def _apply_env_overrides(cfg):
     if env.get("PHOTO_DIR") and _can_env_override(cfg, "paths", "photo_dir"):
         cfg.setdefault("paths", {})["photo_dir"] = env["PHOTO_DIR"]
 
-    # 推送（同时更新 devices 和 push_settings，确保兼容）
+    # 推送（同时更新 devices[0] 和 push_settings，确保兼容）
     if env.get("API_KEY") and _can_env_override(cfg, "push_settings", "api_key"):
         cfg.setdefault("push_settings", {})["api_key"] = env["API_KEY"]
-        devices = cfg.get("devices", [])
-        if devices:
+        devices = cfg.get("devices") or []
+        if devices and isinstance(devices[0], dict):
             devices[0]["api_key"] = env["API_KEY"]
     if env.get("DEVICE_MAC") and _can_env_override(cfg, "push_settings", "device_mac"):
         cfg.setdefault("push_settings", {})["device_mac"] = env["DEVICE_MAC"]
-        devices = cfg.get("devices", [])
-        if devices:
+        devices = cfg.get("devices") or []
+        if devices and isinstance(devices[0], dict):
             devices[0]["device_mac"] = env["DEVICE_MAC"]
 
     # 日志
@@ -472,20 +475,119 @@ def _apply_env_overrides(cfg):
         cfg.setdefault("content_filter", {})["enabled"] = val in ("true", "1", "yes")
 
 
+def sync_push_settings(cfg):
+    """把 devices[0]（默认设备）同步镜像到 push_settings（向后兼容）
+
+    push_settings 中的 cleanup_old_images 等非设备字段保持不变。
+    """
+    devices = cfg.get("devices") or []
+    if not devices:
+        return cfg
+    d = devices[0]
+    ps = cfg.setdefault("push_settings", {})
+    ps["device_mac"] = d.get("device_mac", "") or ""
+    ps["api_key"] = d.get("api_key", "") or ""
+    ps["api_base"] = d.get("api_base", "") or DEFAULT_API_BASE
+    ps["page_id"] = d.get("page_id", 1)
+    ps["dither"] = bool(d.get("dither", True))
+    ps.setdefault("cleanup_old_images", True)
+    return cfg
+
+
+def _is_placeholder_device(d):
+    """判断设备项是否只是默认占位（没有 MAC 也没有 API Key）"""
+    if not isinstance(d, dict):
+        return False
+    return not (str(d.get("device_mac", "") or "").strip()
+                or str(d.get("api_key", "") or "").strip())
+
+
+def _migrate_devices(cfg):
+    """统一设备数据模型：旧配置仅 push_settings 有值时迁移到 devices[0]"""
+    devices = cfg.get("devices")
+    if not isinstance(devices, list):
+        devices = []
+    devices = [d for d in devices if isinstance(d, dict)]
+    ps = cfg.get("push_settings")
+    if not isinstance(ps, dict):
+        ps = {}
+
+    api_base_default = DEFAULT_API_BASE
+    ps_has_values = bool(
+        str(ps.get("device_mac", "") or "").strip()
+        or str(ps.get("api_key", "") or "").strip()
+        or (str(ps.get("api_base", "") or "").strip()
+            not in ("", api_base_default, api_base_default.rstrip("/")))
+        or str(ps.get("page_id", 1)) not in ("", "1")
+        or ps.get("dither") is False
+    )
+
+    legacy_only = (not devices) or (
+        len(devices) == 1 and _is_placeholder_device(devices[0])
+    )
+    if legacy_only and ps_has_values:
+        placeholder_name = "默认设备"
+        if devices and str(devices[0].get("name", "")).strip():
+            placeholder_name = devices[0]["name"]
+        page_id = ps.get("page_id", 1)
+        if page_id in (None, ""):
+            page_id = 1
+        devices = [{
+            "name": placeholder_name,
+            "device_mac": ps.get("device_mac", "") or "",
+            "api_key": ps.get("api_key", "") or "",
+            "api_base": ps.get("api_base", "") or api_base_default,
+            "page_id": page_id,
+            "dither": bool(ps.get("dither", True)),
+        }]
+    elif not devices:
+        devices = [{
+            "name": "默认设备",
+            "device_mac": "",
+            "api_key": "",
+            "api_base": ps.get("api_base", "") or api_base_default,
+            "page_id": ps.get("page_id", 1) if ps.get("page_id", 1) not in (None, "") else 1,
+            "dither": bool(ps.get("dither", True)),
+        }]
+
+    # 补齐每个设备的必需字段（不重命名字段）
+    for i, d in enumerate(devices):
+        if not str(d.get("name", "") or "").strip():
+            d["name"] = "默认设备" if i == 0 else f"设备{i + 1}"
+        if "device_mac" not in d or d.get("device_mac") is None:
+            d["device_mac"] = ""
+        if "api_key" not in d or d.get("api_key") is None:
+            d["api_key"] = ""
+        if not str(d.get("api_base", "") or "").strip():
+            d["api_base"] = api_base_default
+        if d.get("page_id") in (None, ""):
+            d["page_id"] = 1
+        if "dither" not in d or d.get("dither") is None:
+            d["dither"] = True
+
+    cfg["devices"] = devices
+    cfg["push_settings"] = ps
+    return cfg
+
+
 def _apply_migrations(cfg):
     """旧版本配置自动迁移（幂等，每次加载配置时执行）"""
     # Ollama 原生端点应为 /api/generate，旧版误设为 /v1/chat/completions 时自动修正
     ollama_ep = cfg.get("ollama", {}).get("api_endpoint", "")
     if ollama_ep == "/v1/chat/completions" and not os.environ.get("OLLAMA_API_ENDPOINT"):
         cfg.setdefault("ollama", {})["api_endpoint"] = "/api/generate"
+
+    # 设备模型迁移：devices 为唯一来源，兼容旧 push_settings
+    _migrate_devices(cfg)
+
     # 极趣云 API 地址迁移：api.zectrix.com → cloud.zectrix.com
     _OLD_API = "api.zectrix.com"
     _NEW_API = "cloud.zectrix.com"
     ps = cfg.get("push_settings", {})
-    if _OLD_API in ps.get("api_base", ""):
+    if _OLD_API in str(ps.get("api_base", "") or ""):
         ps["api_base"] = ps["api_base"].replace(_OLD_API, _NEW_API)
     for d in cfg.get("devices", []):
-        if _OLD_API in d.get("api_base", ""):
+        if _OLD_API in str(d.get("api_base", "") or ""):
             d["api_base"] = d["api_base"].replace(_OLD_API, _NEW_API)
 
     # 迁移：移除误伤真实相机照片的排除正则
@@ -520,6 +622,9 @@ def _apply_migrations(cfg):
         for key, value in _default_cf.items():
             if key not in cf:
                 cf[key] = copy.deepcopy(value)
+
+    # 默认设备镜像回 push_settings，确保旧字段与 devices 保持一致
+    sync_push_settings(cfg)
 
 
 def _auto_detect(cfg):

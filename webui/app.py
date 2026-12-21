@@ -37,7 +37,10 @@ from webui.scheduler import (
     ProcessManager, scheduled_process_mgr, ensure_psutil_async
 )  # fmt: skip
 from webui.health import run_health_check, warmup_model
-from config_module import load_config as _load_config_full, SCRIPT_DIR, CONFIG_FILE, save_config as _save_config
+from config_module import (
+    load_config as _load_config_full, SCRIPT_DIR, CONFIG_FILE, save_config as _save_config,
+    DEFAULT_API_BASE, sync_push_settings,
+)
 
 # ─── 路径 ──────────────────────────────────────────────────────
 DB_PATH = Path(os.environ.get("DATA_DIR", SCRIPT_DIR / "data")) / "zectrix_scores.sqlite"
@@ -628,23 +631,32 @@ def api_update_config():
 
         cfg = _deep_merge(cur_cfg, new_cfg)
 
-        # 同步 push_settings 到 devices[0]
-        ps = cfg.get("push_settings", {})
-        devices = cfg.get("devices", [])
-        if ps and devices:
-            devices[0]["device_mac"] = ps.get("device_mac", "")
-            devices[0]["api_key"] = ps.get("api_key", "")
-            devices[0]["api_base"] = ps.get("api_base", "")
-            devices[0]["page_id"] = ps.get("page_id", 1)
-        elif ps and not devices:
-            cfg["devices"] = [{
-                "name": "默认设备",
-                "device_mac": ps.get("device_mac", ""),
-                "api_key": ps.get("api_key", ""),
-                "api_base": ps.get("api_base", "https://cloud.zectrix.com/open/v1/devices"),
-                "page_id": ps.get("page_id", 1),
-                "dither": True,
-            }]
+        # 兼容旧调用：仅当本次请求显式提交 push_settings 设备字段时，
+        # 才把这些字段同步到默认设备 devices[0]；多设备配置以 devices 为准。
+        incoming_ps = new_cfg.get("push_settings")
+        device_ps_keys = ("device_mac", "api_key", "api_base", "page_id", "dither")
+        if isinstance(incoming_ps, dict) and any(k in incoming_ps for k in device_ps_keys):
+            ps = cfg.get("push_settings", {})
+            devices = cfg.get("devices", [])
+            if devices and isinstance(devices[0], dict):
+                devices[0]["device_mac"] = ps.get("device_mac", "")
+                devices[0]["api_key"] = ps.get("api_key", "")
+                devices[0]["api_base"] = ps.get("api_base", "") or DEFAULT_API_BASE
+                devices[0]["page_id"] = ps.get("page_id", 1)
+                if "dither" in ps:
+                    devices[0]["dither"] = bool(ps.get("dither", True))
+            elif ps:
+                cfg["devices"] = [{
+                    "name": "默认设备",
+                    "device_mac": ps.get("device_mac", ""),
+                    "api_key": ps.get("api_key", ""),
+                    "api_base": ps.get("api_base", "") or DEFAULT_API_BASE,
+                    "page_id": ps.get("page_id", 1),
+                    "dither": bool(ps.get("dither", True)),
+                }]
+
+        # 保证 push_settings 始终镜像默认设备 devices[0]
+        sync_push_settings(cfg)
 
         _save_config(cfg)
         return jsonify({"success": True, "message": "配置已保存"})
@@ -697,15 +709,280 @@ def api_models_pull():
         "message": "拉取任务已在进行中" if already else "已开始拉取所选模型",
     })
 
-@app.route("/api/devices")
+def _load_device_cfg():
+    """加载配置用于设备管理（已包含设备迁移与 push_settings 同步）"""
+    cfg = _load_config_full(auto_create=False)
+    if not isinstance(cfg.get("devices"), list):
+        cfg["devices"] = []
+    return cfg
+
+
+def _device_page_id(value, default=None):
+    """校验 page_id 为 1-5 的整数；返回 (page_id, error)"""
+    if value is None or value == "":
+        if default is not None:
+            return default, None
+        return None, "页面 ID 必须为 1-5 的整数"
+    if isinstance(value, bool):
+        return None, "页面 ID 必须为 1-5 的整数"
+    try:
+        page_id = int(str(value).strip())
+    except (TypeError, ValueError):
+        return None, "页面 ID 必须为 1-5 的整数"
+    if page_id < 1 or page_id > 5:
+        return None, "页面 ID 必须为 1-5 的整数"
+    return page_id, None
+
+
+def _parse_dither(value, default=True):
+    """归一化 dither 布尔值"""
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() not in ("false", "0", "no", "off", "")
+    return bool(value)
+
+
+def _normalize_api_base(value):
+    """规范化 API 地址：去空白与尾部斜杠，空值回退默认地址"""
+    base = str(value or "").strip()
+    if not base:
+        base = DEFAULT_API_BASE
+    return base.rstrip("/")
+
+
+def _device_task_refs(name):
+    """返回引用了指定设备的定时任务名称列表"""
+    refs = []
+    for t in load_tasks():
+        if isinstance(t, dict) and t.get("device") == name:
+            refs.append(t.get("name") or t.get("id") or "未命名任务")
+    return refs
+
+
+def _rename_device_tasks(old_name, new_name):
+    """设备改名时同步更新 scheduled_tasks.json 中的 device 字段"""
+    tasks = load_tasks()
+    changed = False
+    for t in tasks:
+        if isinstance(t, dict) and t.get("device") == old_name:
+            t["device"] = new_name
+            changed = True
+    if changed:
+        save_tasks(tasks)
+        try:
+            if scheduler.running:
+                scheduler.reload_all()
+        except Exception:
+            pass
+    return changed
+
+
+def _device_json(cfg, message=None, **extra):
+    """设备管理接口统一响应（基于当前配置）"""
+    devices = cfg.get("devices", [])
+    default_name = devices[0].get("name", "") if devices else ""
+    default_mac = devices[0].get("device_mac", "") if devices else cfg.get("push_settings", {}).get("device_mac", "")
+    payload = {
+        "success": True,
+        "devices": [d.get("name", "未命名") for d in devices],
+        "configs": devices,
+        "default_name": default_name,
+        "default_mac": default_mac,
+    }
+    if message:
+        payload["message"] = message
+    payload.update(extra)
+    return payload
+
+
+@app.route("/api/devices", methods=["GET"])
 def api_get_devices():
     """获取可用设备列表"""
-    from push import get_device_list
-    devices = get_device_list()
-    cfg = load_config()
-    cfg_devices = cfg.get("devices", [])
-    default_mac = cfg.get("push_settings", {}).get("device_mac", "")
-    return jsonify({"devices": devices, "configs": cfg_devices, "default_mac": default_mac})
+    cfg = _load_device_cfg()
+    return jsonify(_device_json(cfg))
+
+
+@app.route("/api/devices", methods=["POST"])
+def api_create_device():
+    """创建设备"""
+    body = request.get_json(silent=True) or {}
+    name = str(body.get("name", "") or "").strip()
+    if not name:
+        return jsonify({"success": False, "error": "设备名称不能为空"}), 400
+
+    page_id, err = _device_page_id(body.get("page_id"), default=1)
+    if err:
+        return jsonify({"success": False, "error": err}), 400
+
+    cfg = _load_device_cfg()
+    devices = cfg.get("devices", [])
+    if any(d.get("name") == name for d in devices):
+        return jsonify({"success": False, "error": f"设备名称已存在: {name}"}), 409
+
+    device = {
+        "name": name,
+        "device_mac": str(body.get("device_mac", "") or "").strip(),
+        "api_key": str(body.get("api_key", "") or "").strip(),
+        "api_base": _normalize_api_base(body.get("api_base")),
+        "page_id": page_id,
+        "dither": _parse_dither(body.get("dither"), default=True),
+    }
+    devices.append(device)
+    cfg["devices"] = devices
+    sync_push_settings(cfg)
+    _save_config(cfg)
+    return jsonify(_device_json(cfg, message="设备已添加", device=device))
+
+
+@app.route("/api/devices/fetch-cloud", methods=["POST"])
+def api_fetch_cloud_devices():
+    """从极趣云拉取账号下的设备列表"""
+    body = request.get_json(silent=True) or {}
+    api_key = str(body.get("api_key", "") or "").strip()
+    if not api_key:
+        return jsonify({"success": False, "error": "请填写 API Key"}), 400
+    api_base = _normalize_api_base(body.get("api_base"))
+
+    try:
+        resp = requests.get(api_base, headers={"X-API-Key": api_key}, timeout=10)
+    except requests.exceptions.Timeout:
+        return jsonify({"success": False, "error": "连接极趣云超时，请检查网络或 API 地址"}), 502
+    except requests.exceptions.RequestException as e:
+        return jsonify({"success": False, "error": f"无法连接极趣云：{e}"}), 502
+    except Exception as e:
+        return jsonify({"success": False, "error": f"请求极趣云失败：{e}"}), 502
+
+    if resp.status_code in (401, 403):
+        return jsonify({
+            "success": False,
+            "error": f"API Key 无效或无权限（HTTP {resp.status_code}）",
+        }), 400
+    if resp.status_code != 200:
+        return jsonify({
+            "success": False,
+            "error": f"极趣云接口返回异常（HTTP {resp.status_code}）",
+        }), 502
+
+    try:
+        payload = resp.json()
+    except Exception:
+        return jsonify({"success": False, "error": "极趣云返回的内容不是有效的 JSON"}), 502
+    if not isinstance(payload, dict):
+        return jsonify({"success": False, "error": "极趣云返回的数据格式不正确"}), 502
+
+    code = payload.get("code")
+    if code not in (0, "0"):
+        msg = payload.get("message") or payload.get("msg") or ""
+        err = f"极趣云返回错误：{msg}" if msg else f"极趣云返回错误（code={code}）"
+        return jsonify({"success": False, "error": err}), 400
+
+    raw_devices = payload.get("data")
+    if not isinstance(raw_devices, list):
+        raw_devices = []
+    devices = []
+    for item in raw_devices:
+        if not isinstance(item, dict):
+            continue
+        devices.append({
+            "device_id": item.get("deviceId", "") or item.get("device_id", "") or "",
+            "alias": item.get("alias", "") or "",
+            "board": item.get("board", "") or "",
+        })
+    return jsonify({"success": True, "devices": devices})
+
+
+@app.route("/api/devices/<path:name>", methods=["PUT"])
+def api_update_device(name):
+    """更新设备（允许改名，并同步任务引用）"""
+    cfg = _load_device_cfg()
+    devices = cfg.get("devices", [])
+    idx = next((i for i, d in enumerate(devices) if d.get("name") == name), None)
+    if idx is None:
+        return jsonify({"success": False, "error": f"设备不存在: {name}"}), 404
+
+    body = request.get_json(silent=True) or {}
+    old_name = devices[idx].get("name", "")
+    new_name = str(body.get("name", old_name) or "").strip()
+    if not new_name:
+        return jsonify({"success": False, "error": "设备名称不能为空"}), 400
+    if new_name != old_name and any(
+        i != idx and d.get("name") == new_name for i, d in enumerate(devices)
+    ):
+        return jsonify({"success": False, "error": f"设备名称已存在: {new_name}"}), 409
+
+    if "page_id" in body:
+        page_id, err = _device_page_id(body.get("page_id"))
+        if err:
+            return jsonify({"success": False, "error": err}), 400
+    else:
+        page_id = devices[idx].get("page_id", 1)
+
+    device = devices[idx]
+    device["name"] = new_name
+    if "device_mac" in body:
+        device["device_mac"] = str(body.get("device_mac", "") or "").strip()
+    if "api_key" in body:
+        device["api_key"] = str(body.get("api_key", "") or "").strip()
+    if "api_base" in body:
+        device["api_base"] = _normalize_api_base(body.get("api_base"))
+    device["page_id"] = page_id
+    if "dither" in body:
+        device["dither"] = _parse_dither(body.get("dither"), default=True)
+
+    if new_name != old_name:
+        _rename_device_tasks(old_name, new_name)
+
+    sync_push_settings(cfg)
+    _save_config(cfg)
+    return jsonify(_device_json(cfg, message="设备已更新", device=device))
+
+
+@app.route("/api/devices/<path:name>", methods=["DELETE"])
+def api_delete_device(name):
+    """删除设备：被定时任务引用或仅剩最后一台时拒绝"""
+    cfg = _load_device_cfg()
+    devices = cfg.get("devices", [])
+    idx = next((i for i, d in enumerate(devices) if d.get("name") == name), None)
+    if idx is None:
+        return jsonify({"success": False, "error": f"设备不存在: {name}"}), 404
+
+    refs = _device_task_refs(name)
+    if refs:
+        return jsonify({
+            "success": False,
+            "error": f"设备被定时任务引用，无法删除：{'、'.join(refs)}",
+            "tasks": refs,
+        }), 409
+
+    if len(devices) <= 1:
+        return jsonify({"success": False, "error": "至少需要保留一台设备"}), 400
+
+    removed = devices.pop(idx)
+    cfg["devices"] = devices
+    sync_push_settings(cfg)
+    _save_config(cfg)
+    return jsonify(_device_json(cfg, message="设备已删除", deleted=removed.get("name", name)))
+
+
+@app.route("/api/devices/<path:name>/default", methods=["POST"])
+def api_set_default_device(name):
+    """设为默认设备：移到列表首位并同步 push_settings"""
+    cfg = _load_device_cfg()
+    devices = cfg.get("devices", [])
+    idx = next((i for i, d in enumerate(devices) if d.get("name") == name), None)
+    if idx is None:
+        return jsonify({"success": False, "error": f"设备不存在: {name}"}), 404
+
+    if idx != 0:
+        device = devices.pop(idx)
+        devices.insert(0, device)
+    cfg["devices"] = devices
+    sync_push_settings(cfg)
+    _save_config(cfg)
+    return jsonify(_device_json(cfg, message="已设为默认设备", device=devices[0]))
 
 @app.route("/api/action/<action>", methods=["POST"])
 def api_run_action(action):
@@ -1331,8 +1608,9 @@ def api_setup_apply():
                     "api_key": api_key,
                     "dither": True,
                     "page_id": 1,
-                    "api_base": "https://cloud.zectrix.com/open/v1/devices"
+                    "api_base": DEFAULT_API_BASE
                 }]
+            sync_push_settings(cfg)
             results["push"] = True
             print(f"  ✅ 推送配置已保存")
 

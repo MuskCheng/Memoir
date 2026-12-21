@@ -69,8 +69,8 @@ FONT_FILE = CFG.get("paths", {}).get("font_file", SCRIPT_DIR / "ark-pixel-12px-m
 OUTPUT_FILE = CFG.get("paths", {}).get("output_file", SCRIPT_DIR / "zectrix_today.jpg")
 
 # 推送配置（设备列表从 config 获取）
-# 为保持向后兼容，push_settings 作为默认设备配置
-_DEFAULT_DEVICE = CFG.get("devices", [])
+# 为保持向后兼容，push_settings 作为默认设备配置兜底
+_DEFAULT_DEVICE = CFG.get("devices") or []
 if not _DEFAULT_DEVICE:
     # 从旧 push_settings 构建设备
     ps = CFG.get("push_settings", {})
@@ -85,22 +85,39 @@ if not _DEFAULT_DEVICE:
 
 CLEANUP_OLD = CFG.get("push_settings", {}).get("cleanup_old_images", True)
 
-def get_device_config(name=None):
-    """按名称获取设备配置，name=None 返回第一个"""
+def _get_devices():
     devices = CFG.get("devices", _DEFAULT_DEVICE)
+    if devices is None:
+        devices = _DEFAULT_DEVICE
+    return devices or []
+
+def get_device_config(name=None):
+    """获取设备配置。
+
+    name 为空返回默认设备（devices[0]）；传入名称时先按 name 精确匹配，
+    找不到再按 device_mac（大小写不敏感）匹配；都找不到返回 None。
+    """
+    devices = _get_devices()
     if not devices:
         return None
-    if name:
+    if not name:
+        return devices[0]
+
+    for d in devices:
+        if d.get("name") == name:
+            return d
+
+    query = str(name).strip().lower()
+    if query:
         for d in devices:
-            if d.get("name") == name:
+            mac = str(d.get("device_mac", "") or "").strip().lower()
+            if mac and mac == query:
                 return d
-        log.warning(f"设备 '{name}' 未找到，使用第一个")
-    return devices[0]
+    return None
 
 def get_device_list():
     """获取所有设备名称列表"""
-    devices = CFG.get("devices", _DEFAULT_DEVICE)
-    return [d.get("name", "未命名") for d in devices]
+    return [d.get("name", "未命名") for d in _get_devices()]
 
 # 评分配置
 USE_SCORE_RANKING = CFG.get("scoring", {}).get("min_score_threshold", 0) > 0 or CFG.get("scoring", {}).get("year_bonus_enabled", True)
@@ -556,7 +573,7 @@ def push_to_device(img_path, device_config=None):
     
     api_key = device_config.get("api_key", "")
     device_mac = device_config.get("device_mac", "")
-    api_base = device_config.get("api_base", "https://cloud.zectrix.com/open/v1/devices")
+    api_base = (device_config.get("api_base") or "https://cloud.zectrix.com/open/v1/devices").rstrip("/")
     page_id = device_config.get("page_id", 1)
     dither = device_config.get("dither", True)
     
@@ -713,21 +730,31 @@ def main():
         return
     
     if args.command == "push":
+        # 先解析并校验设备，避免设备无效时仍消耗选片记录
+        device_cfg = get_device_config(args.device) if args.device else get_device_config()
+        if not device_cfg:
+            if args.device:
+                log.error(f"未找到设备: {args.device}")
+            else:
+                log.error("没有可用的设备配置")
+            sys.exit(1)
+        if not device_cfg.get("device_mac") or not device_cfg.get("api_key"):
+            log.error(f"设备 '{device_cfg.get('name', '?')}' 缺少设备 MAC 或 API Key，无法推送")
+            sys.exit(1)
+
         result = get_history_image()
         if result:
             output_file, photo_rel, photo_date = result
             log.info(f"选片成功: {output_file}")
             # 推送
-            device_cfg = get_device_config(args.device) if args.device else get_device_config()
-            if device_cfg and device_cfg.get("device_mac") and device_cfg.get("api_key"):
-                if push_to_device(output_file, device_cfg):
-                    record_push_history(photo_rel, photo_date, device_cfg.get("name", ""))
-                else:
-                    log.error("推送失败，不记录推送历史")
+            if push_to_device(output_file, device_cfg):
+                record_push_history(photo_rel, photo_date, device_cfg.get("name", ""))
             else:
-                log.warning("未配置推送参数，跳过推送")
+                log.error("推送失败，不记录推送历史")
+                sys.exit(1)
         else:
             log.error("选片失败")
+            sys.exit(1)
     
     elif args.command == "select":
         result = get_history_image()
@@ -735,6 +762,7 @@ def main():
             log.info(f"选片成功: {result[0]}")
         else:
             log.error("选片失败")
+            sys.exit(1)
     
     elif args.command == "config":
         print(json.dumps(CFG, ensure_ascii=False, indent=2))

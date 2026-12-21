@@ -1212,15 +1212,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
         <div class="form-group"><label>CPU 线程数</label><input id="cfg-num_thread" placeholder="4"></div>
 
-        <h3 style="font-size:14px;margin:20px 0 16px;">📡 推送配置</h3>
-        <div class="form-row">
-          <div class="form-group"><label>设备 MAC</label><input id="cfg-device_mac" placeholder="xx:xx:xx:xx:xx:xx"></div>
-          <div class="form-group"><label>API Key</label><input id="cfg-api_key" placeholder="输入 API Key" type="password"></div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin:20px 0 12px;flex-wrap:wrap;">
+          <h3 style="font-size:14px;margin:0;">📡 推送配置</h3>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-ghost btn-sm" onclick="openDeviceModal()"><svg class="ic"><use href="#i-plus"/></svg> 添加设备</button>
+            <button class="btn btn-ghost btn-sm" onclick="openCloudModal()"><svg class="ic"><use href="#i-download"/></svg> 从云端获取</button>
+          </div>
         </div>
-        <div class="form-row">
-          <div class="form-group"><label>API 地址</label><input id="cfg-api_base" placeholder="https://api.zectrix.com/open/v1/devices"></div>
-          <div class="form-group"><label>页面 ID</label><input id="cfg-page_id" placeholder="1"></div>
-        </div>
+        <div id="device-list" class="model-list"><div class="hint">加载中…</div></div>
+        <div class="hint">支持多台 ZecTrix Note4；第一台设备为默认设备，未指定设备时推送到默认设备</div>
 
         <h3 style="font-size:14px;margin:20px 0 16px;">🎯 评分</h3>
         <div class="form-row">
@@ -1433,6 +1433,49 @@ document.addEventListener('DOMContentLoaded', () => {
   </div>
 </div>
 
+<!-- 设备添加/编辑模态框 -->
+<div class="modal-overlay" id="device-modal">
+  <div class="modal">
+    <h3 id="device-modal-title">📝 添加设备</h3>
+    <input type="hidden" id="device-edit-original">
+    <div class="form-group"><label>名称</label><input id="device-name" placeholder="例如：客厅 Note4"></div>
+    <div class="form-group"><label>设备 MAC</label><input id="device-mac" placeholder="xx:xx:xx:xx:xx:xx"></div>
+    <div class="form-group"><label>API Key</label><input id="device-api-key" type="password" placeholder="输入 API Key"></div>
+    <div class="form-group"><label>API 地址</label><input id="device-api-base" placeholder="https://cloud.zectrix.com/open/v1/devices"></div>
+    <div class="form-row">
+      <div class="form-group"><label>页面 ID (1-5)</label><input id="device-page-id" type="number" min="1" max="5" value="1"></div>
+      <div class="form-group"><label>抖动 (dither)</label>
+        <label style="display:flex;align-items:center;gap:8px;text-transform:none;letter-spacing:0;font-family:inherit;font-size:13px;color:var(--text);cursor:pointer;padding-top:8px;">
+          <input id="device-dither" type="checkbox" checked style="width:auto;">
+          <span>启用抖动</span>
+        </label>
+      </div>
+    </div>
+    <div class="btn-bar">
+      <button class="btn btn-ghost" onclick="closeDeviceModal()">取消</button>
+      <button class="btn btn-primary" onclick="saveDevice()">💾 保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- 从云端获取设备模态框 -->
+<div class="modal-overlay" id="cloud-modal">
+  <div class="modal">
+    <h3>☁️ 从云端获取设备</h3>
+    <div class="form-group"><label>API Key</label><input id="cloud-api-key" type="password" placeholder="zt_xxx"></div>
+    <div class="form-group"><label>API 地址</label><input id="cloud-api-base" value="https://cloud.zectrix.com/open/v1/devices"></div>
+    <div style="display:flex;justify-content:flex-end;">
+      <button class="btn btn-primary btn-sm" id="cloud-fetch-btn" onclick="fetchCloudDevices()"><svg class="ic"><use href="#i-refresh"/></svg> 获取设备</button>
+    </div>
+    <div id="cloud-device-list" class="model-list" style="margin-top:12px;">
+      <div class="hint">输入 API Key 后点击「获取设备」</div>
+    </div>
+    <div class="btn-bar">
+      <button class="btn btn-ghost" onclick="closeCloudModal()">关闭</button>
+    </div>
+  </div>
+</div>
+
 <div id="toast" class="toast"></div>
 
 <script>
@@ -1581,10 +1624,6 @@ function loadConfig() {
       document.getElementById('cfg-input-ollama-url').value = v(['ollama','base_url'], 'http://localhost:11434');
       document.getElementById('cfg-ollama-timeout').value = v(['ollama','timeout'], 200);
       document.getElementById('cfg-num_thread').value = v(['ollama','num_thread'], 4);
-      document.getElementById('cfg-device_mac').value = v(['push_settings','device_mac'], '');
-      document.getElementById('cfg-api_key').value = v(['push_settings','api_key'], '');
-      document.getElementById('cfg-api_base').value = v(['push_settings','api_base'], '');
-      document.getElementById('cfg-page_id').value = v(['push_settings','page_id'], 1);
       document.getElementById('cfg-min_score').value = v(['scoring','min_score_threshold'], 0);
       document.getElementById('cfg-decay').value = v(['scoring','decay_factor'], 0.15);
 
@@ -1596,6 +1635,7 @@ function loadConfig() {
     })
     .catch(e => { showToast('加载配置失败：' + e.message, 'error'); });
   loadModels();
+  loadDeviceManager();
 }
 
 function saveConfig() {
@@ -1614,12 +1654,6 @@ function saveConfig() {
       model: document.getElementById('cfg-ollama-model').value,
       timeout: num('cfg-ollama-timeout'),
       num_thread: num('cfg-num_thread')
-    },
-    push_settings: {
-      device_mac: path('cfg-device_mac'),
-      api_key: path('cfg-api_key'),
-      api_base: path('cfg-api_base'),
-      page_id: num('cfg-page_id')
     },
     scoring: {
       min_score_threshold: num('cfg-min_score'),
@@ -2149,6 +2183,280 @@ function _fetchGallery() {
     });
 }
 
+// ─── 设备管理（配置页） ──────────────────────────────────────
+const DEFAULT_API_BASE = 'https://cloud.zectrix.com/open/v1/devices';
+let deviceConfigs = [];
+let defaultDeviceName = '';
+
+function loadDeviceManager() {
+  return fetch('/api/devices')
+    .then(r => r.json())
+    .then(data => {
+      deviceConfigs = data.configs || [];
+      defaultDeviceName = data.default_name || (deviceConfigs[0] ? deviceConfigs[0].name : '');
+      renderDeviceList();
+    })
+    .catch(e => {
+      const el = document.getElementById('device-list');
+      if (el) el.innerHTML = '<div class="hint" style="color:var(--red);">加载设备失败：' + escapeHtml(e.message || '') + '</div>';
+    });
+}
+
+function renderDeviceList() {
+  const container = document.getElementById('device-list');
+  if (!container) return;
+  container.innerHTML = '';
+  if (!deviceConfigs.length) {
+    container.innerHTML = '<div class="hint">暂无设备，点击右上角「添加设备」</div>';
+    return;
+  }
+  deviceConfigs.forEach((d, idx) => {
+    const isDefault = idx === 0 || d.name === defaultDeviceName;
+    const row = document.createElement('div');
+    row.className = 'model-item';
+
+    const info = document.createElement('div');
+    info.className = 'mi-info';
+    const nameEl = document.createElement('div');
+    nameEl.className = 'mi-name';
+    nameEl.textContent = d.name || '未命名';
+    if (isDefault) {
+      const badge = document.createElement('span');
+      badge.className = 'mi-badge';
+      badge.textContent = '默认';
+      nameEl.appendChild(badge);
+    }
+    const desc = document.createElement('div');
+    desc.className = 'mi-desc';
+    const mac = d.device_mac || '未配置 MAC';
+    const page = d.page_id || 1;
+    desc.textContent = 'MAC: ' + mac + ' · 页面 ID: ' + page + ((d.dither === false) ? '' : ' · 抖动');
+    info.appendChild(nameEl);
+    info.appendChild(desc);
+
+    const act = document.createElement('div');
+    act.className = 'mi-act';
+    if (!isDefault) {
+      const defBtn = document.createElement('button');
+      defBtn.className = 'btn btn-ghost btn-sm';
+      defBtn.textContent = '设为默认';
+      defBtn.onclick = () => setDefaultDevice(d.name);
+      act.appendChild(defBtn);
+    }
+    const editBtn = document.createElement('button');
+    editBtn.className = 'btn btn-ghost btn-sm';
+    editBtn.textContent = '编辑';
+    editBtn.onclick = () => openDeviceModal(d);
+    act.appendChild(editBtn);
+
+    const delBtn = document.createElement('button');
+    delBtn.className = 'btn btn-danger btn-sm';
+    delBtn.textContent = '删除';
+    delBtn.onclick = () => deleteDevice(d.name);
+    act.appendChild(delBtn);
+
+    row.appendChild(info);
+    row.appendChild(act);
+    container.appendChild(row);
+  });
+}
+
+function openDeviceModal(device, prefill) {
+  const isEdit = !!device;
+  const p = prefill || {};
+  document.getElementById('device-modal-title').textContent = isEdit ? '✏️ 编辑设备' : '📝 添加设备';
+  document.getElementById('device-edit-original').value = isEdit ? (device.name || '') : '';
+  document.getElementById('device-name').value = isEdit ? (device.name || '') : (p.name || '');
+  document.getElementById('device-mac').value = isEdit ? (device.device_mac || '') : (p.device_mac || '');
+  document.getElementById('device-api-key').value = isEdit ? (device.api_key || '') : (p.api_key || '');
+  document.getElementById('device-api-base').value = isEdit
+    ? (device.api_base || DEFAULT_API_BASE)
+    : (p.api_base || DEFAULT_API_BASE);
+  document.getElementById('device-page-id').value = isEdit ? (device.page_id || 1) : (p.page_id || 1);
+  document.getElementById('device-dither').checked = isEdit
+    ? (device.dither !== false)
+    : (p.dither !== false);
+  document.getElementById('device-modal').classList.add('show');
+}
+
+function closeDeviceModal() {
+  document.getElementById('device-modal').classList.remove('show');
+}
+
+function saveDevice() {
+  const originalName = document.getElementById('device-edit-original').value;
+  const name = document.getElementById('device-name').value.trim();
+  if (!name) { showToast('请输入设备名称', 'error'); return; }
+  const pageId = parseInt(document.getElementById('device-page-id').value, 10);
+  if (!(pageId >= 1 && pageId <= 5)) {
+    showToast('页面 ID 必须为 1-5 的整数', 'error');
+    return;
+  }
+  const payload = {
+    name: name,
+    device_mac: document.getElementById('device-mac').value.trim(),
+    api_key: document.getElementById('device-api-key').value.trim(),
+    api_base: document.getElementById('device-api-base').value.trim() || DEFAULT_API_BASE,
+    page_id: pageId,
+    dither: document.getElementById('device-dither').checked,
+  };
+  const isEdit = !!originalName;
+  const url = isEdit ? '/api/devices/' + encodeURIComponent(originalName) : '/api/devices';
+  const method = isEdit ? 'PUT' : 'POST';
+  fetch(url, {
+    method: method,
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(payload)
+  })
+    .then(async r => {
+      try { return await r.json(); }
+      catch (_) { return {success: false, error: 'HTTP ' + r.status}; }
+    })
+    .then(data => {
+      if (data.success) {
+        closeDeviceModal();
+        showToast('✅ ' + (data.message || (isEdit ? '设备已更新' : '设备已添加')));
+        loadDeviceManager();
+        loadDevices();
+      } else {
+        showToast('❌ ' + (data.error || '保存失败'), 'error');
+      }
+    })
+    .catch(e => showToast('❌ 保存失败：' + e.message, 'error'));
+}
+
+function deleteDevice(name) {
+  if (!confirm('确定删除设备「' + name + '」？')) return;
+  fetch('/api/devices/' + encodeURIComponent(name), { method: 'DELETE' })
+    .then(async r => {
+      try { return await r.json(); }
+      catch (_) { return {success: false, error: 'HTTP ' + r.status}; }
+    })
+    .then(data => {
+      if (data.success) {
+        showToast('🗑️ ' + (data.message || '设备已删除'));
+        loadDeviceManager();
+        loadDevices();
+      } else {
+        showToast('❌ ' + (data.error || '删除失败'), 'error');
+      }
+    })
+    .catch(e => showToast('❌ 删除失败：' + e.message, 'error'));
+}
+
+function setDefaultDevice(name) {
+  fetch('/api/devices/' + encodeURIComponent(name) + '/default', { method: 'POST' })
+    .then(async r => {
+      try { return await r.json(); }
+      catch (_) { return {success: false, error: 'HTTP ' + r.status}; }
+    })
+    .then(data => {
+      if (data.success) {
+        showToast('✅ ' + (data.message || '已设为默认设备'));
+        loadDeviceManager();
+        loadDevices();
+      } else {
+        showToast('❌ ' + (data.error || '操作失败'), 'error');
+      }
+    })
+    .catch(e => showToast('❌ 操作失败：' + e.message, 'error'));
+}
+
+function openCloudModal() {
+  document.getElementById('cloud-api-key').value = '';
+  document.getElementById('cloud-api-base').value = DEFAULT_API_BASE;
+  document.getElementById('cloud-device-list').innerHTML = '<div class="hint">输入 API Key 后点击「获取设备」</div>';
+  document.getElementById('cloud-modal').classList.add('show');
+}
+
+function closeCloudModal() {
+  document.getElementById('cloud-modal').classList.remove('show');
+}
+
+function fetchCloudDevices() {
+  const apiKey = document.getElementById('cloud-api-key').value.trim();
+  const apiBase = document.getElementById('cloud-api-base').value.trim() || DEFAULT_API_BASE;
+  const listEl = document.getElementById('cloud-device-list');
+  if (!apiKey) { showToast('请输入 API Key', 'error'); return; }
+  listEl.innerHTML = '<div class="loading" style="padding:16px;"><div class="spinner"></div>获取中...</div>';
+  fetch('/api/devices/fetch-cloud', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({api_key: apiKey, api_base: apiBase})
+  })
+    .then(async r => {
+      try { return await r.json(); }
+      catch (_) { return {success: false, error: 'HTTP ' + r.status}; }
+    })
+    .then(data => {
+      if (!data.success) {
+        listEl.innerHTML = '<div class="hint" style="color:var(--red);">' + escapeHtml(data.error || '获取失败') + '</div>';
+        showToast('❌ ' + (data.error || '获取失败'), 'error');
+        return;
+      }
+      renderCloudDevices(data.devices || [], apiKey, apiBase);
+    })
+    .catch(e => {
+      listEl.innerHTML = '<div class="hint" style="color:var(--red);">获取失败：' + escapeHtml(e.message || '') + '</div>';
+    });
+}
+
+function renderCloudDevices(devices, apiKey, apiBase) {
+  const listEl = document.getElementById('cloud-device-list');
+  if (!listEl) return;
+  listEl.innerHTML = '';
+  if (!devices.length) {
+    listEl.innerHTML = '<div class="hint">该账号下没有设备</div>';
+    return;
+  }
+  devices.forEach(item => {
+    const deviceId = item.device_id || '';
+    const alias = item.alias || deviceId || '未命名设备';
+    const exists = deviceConfigs.some(d =>
+      (d.device_mac || '').trim().toLowerCase() === deviceId.trim().toLowerCase() && deviceId.trim() !== ''
+    );
+    const row = document.createElement('div');
+    row.className = 'model-item';
+    const info = document.createElement('div');
+    info.className = 'mi-info';
+    const nameEl = document.createElement('div');
+    nameEl.className = 'mi-name';
+    nameEl.textContent = alias;
+    const desc = document.createElement('div');
+    desc.className = 'mi-desc';
+    desc.textContent = deviceId + (item.board ? ' · ' + item.board : '');
+    info.appendChild(nameEl);
+    info.appendChild(desc);
+    const act = document.createElement('div');
+    act.className = 'mi-act';
+    if (exists) {
+      const state = document.createElement('span');
+      state.className = 'mi-state ok';
+      state.textContent = '已添加';
+      act.appendChild(state);
+    } else {
+      const addBtn = document.createElement('button');
+      addBtn.className = 'btn btn-primary btn-sm';
+      addBtn.textContent = '添加';
+      addBtn.onclick = () => {
+        closeCloudModal();
+        openDeviceModal(null, {
+          name: alias,
+          device_mac: deviceId,
+          api_key: apiKey,
+          api_base: apiBase,
+          page_id: 1,
+          dither: true
+        });
+      };
+      act.appendChild(addBtn);
+    }
+    row.appendChild(info);
+    row.appendChild(act);
+    listEl.appendChild(row);
+  });
+}
+
 // ─── 设备选择器 ──────────────────────────────────────────────
 function loadDevices() {
   const sels = [
@@ -2163,15 +2471,21 @@ function loadDevices() {
     .then(r => r.json())
     .then(data => {
       const list = data.configs || [];
-      // 先选有 MAC 地址的设备
-      let selected = '';
-      list.forEach(d => { if (d.device_mac && !selected) selected = d.name; });
+      const defaultName = data.default_name || (list[0] ? list[0].name : '');
+      // 默认选中 default_name；没有则回退到第一台有 MAC 的设备
+      let selected = defaultName;
+      if (!list.some(d => d.name === selected)) {
+        selected = '';
+        list.forEach(d => { if (d.device_mac && !selected) selected = d.name; });
+      }
       sels.forEach(sel => {
         sel.innerHTML = '<option value="">选择设备...</option>';
         list.forEach(d => {
           const opt = document.createElement('option');
           opt.value = d.name;
-          opt.textContent = d.name + (d.device_mac ? ' (' + d.device_mac.slice(0, 8) + '...)' : '');
+          const isDefault = d.name === defaultName;
+          const suffix = d.device_mac ? ' (' + d.device_mac.slice(0, 8) + '...)' : '';
+          opt.textContent = d.name + (isDefault ? '（默认）' : '') + suffix;
           sel.appendChild(opt);
         });
         if (selected) sel.value = selected;
@@ -2415,14 +2729,26 @@ function openTaskModal(taskData) {
   // 加载设备列表到选项
   const devSel = document.getElementById('task-device');
   fetch('/api/devices').then(r=>r.json()).then(d => {
-    devSel.innerHTML = '<option value="">默认设备</option>';
-    (d.configs || []).forEach(dev => {
-      const opt = document.createElement('option');
-      opt.value = dev.name;
-      opt.textContent = dev.name;
-      devSel.appendChild(opt);
-    });
-    if (taskData && taskData.device) devSel.value = taskData.device;
+    const list = d.configs || [];
+    const defaultName = d.default_name || (list[0] ? list[0].name : '');
+    devSel.innerHTML = '';
+    if (!list.length) {
+      devSel.innerHTML = '<option value="">默认设备</option>';
+    } else {
+      list.forEach(dev => {
+        const opt = document.createElement('option');
+        opt.value = dev.name;
+        opt.textContent = dev.name + (dev.name === defaultName ? '（默认）' : '');
+        devSel.appendChild(opt);
+      });
+    }
+    let fallback = defaultName;
+    if (!list.some(dev => dev.name === fallback)) {
+      fallback = (list.find(dev => dev.device_mac) || list[0] || {}).name || '';
+    }
+    const want = (taskData && taskData.device) ? taskData.device : fallback;
+    if (want && list.some(dev => dev.name === want)) devSel.value = want;
+    else if (fallback) devSel.value = fallback;
   }).catch(()=>{});
   
   modal.classList.add('show');
