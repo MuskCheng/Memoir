@@ -563,12 +563,12 @@ def _exec_action(action_id, device="", task_id=None):
         log.error(f"未知操作: {action_id}")
         return False
     
-    # push 任务追加设备参数（如果有）
-    if action_id == "push_push" and device:
-        if device == "__all__":
-            cmd = list(cmd) + ["--all"]
-        else:
+    # push 任务追加设备参数：空 / __all__ = 全部设备
+    if action_id == "push_push":
+        if device and device != "__all__":
             cmd = list(cmd) + ["--device", device]
+        else:
+            cmd = list(cmd) + ["--all"]
     
     label = ACTION_LABELS.get(action_id, action_id)
     log.info(f"🔄 [定时任务] 执行: {label}" + (f" -> {device}" if device else ""))

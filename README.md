@@ -1,4 +1,4 @@
-# Memoir — ZecTrix Note4 岁月史书推送系统 📸
+# 记忆相册（Memoir）📸
 
 > AI 驱动的照片筛选与推送系统，专为 [ZecTrix Note4 便利贴](https://wiki.zectrix.com) 设计。
 
@@ -23,8 +23,8 @@
 | 🧠 **模型自动拉取** | 启动自检：模型未安装就在后台自动拉取并重试，进度实时可见，无需手动进容器执行命令 |
 | 🚀 **断点续传** | 哈希去重 + SQLite 数据库，中断后自动跳过已处理照片 |
 | 🐳 **Docker 一行启动** | 支持 NAS 部署、GPU 加速 |
-| 📡 **极趣云推送** | Web UI 点一下直接推送到 ZecTrix Note4 设备 |
-| 🖥️ **多设备管理** | 设备卡片列表管理多台 Note4：添加/编辑/删除/设为默认，支持「从云端获取」账号下设备一键预填 |
+| 📡 **极趣云推送** | Web UI 点一下直接推送到一台或全部 ZecTrix Note4 设备 |
+| 🖥️ **多设备推送** | 设备卡片列表管理多台 Note4：添加/编辑/删除，支持「从云端获取」账号下设备一键预填；一次推送可给全部设备发同一张或每台各一张不同照片 |
 | 🌗 **16 灰阶推图** | 每台设备可选 1-bit 黑白（默认）或 4-bit 16 灰阶显示（Note4 固件需 ≥3.7.9） |
 
 ---
@@ -53,7 +53,7 @@ docker compose up -d
 docker compose exec ollama ollama pull qwen3.5:4b
 ```
 
-> 模型可在 `config.json` 的 `ollama.model` 里更换（如更轻量的 `qwen3.5:2b`），见[视觉模型](#-视觉模型)。
+> 模型可在 `config.json` 的 `ollama.model` 里更换（如 CPU 备选 `gemma3:4b` 或轻量 `minicpm-v4.6`），见[视觉模型](#-视觉模型)。
 > 在配置页「推荐模型」里点「拉取」，或在「自定义模型」填好完整名称后点「拉取」即可，无需进容器执行命令（启动时若发现未安装也会自动补拉）。
 > **换模型后必须重新评分**，否则新旧分数混在一起会让选片失真。
 
@@ -89,7 +89,7 @@ Memoir 的所有功能都可以通过浏览器完成，无需接触命令行。
 打开 Web UI 后默认进入「📊 面板」，顶部是**快捷操作区**，最常用的两个功能一步直达：
 
 - **⚡ 一键全流程**：建索引 + AI 评分 + 选片推送（推荐日常入口）
-- **📡 选片并推送**：选择设备后一键推送到 ZecTrix Note4
+- **📡 选片并推送**：选择「全部设备」或某一台设备后一键推送到 ZecTrix Note4；「今日推送」只展示最近一次推送结果（相同照片只显示一张，不同照片按设备分别显示）
 
 下方为系统状态概览：
 
@@ -143,19 +143,19 @@ Memoir 的所有功能都可以通过浏览器完成，无需接触命令行。
 | 区域 | 说明 |
 |------|------|
 | **使用模型** | 最终决定本项目评分用哪个模型（下拉 = 已安装模型 + 当前配置的模型，没装的标注**「（未安装）」**，避免保存时被静默替换），选好点底部「💾 保存配置」生效 |
-| **推荐模型** | 本项目精选的 3 个模型（`qwen3.5:4b` 默认 / `qwen3.5:2b` / `minicpm-v4.6`），标注体积与适用场景，显示**「✓ 已安装 / ● 使用中」**状态，一键**「拉取」** |
+| **推荐模型** | 按本机 CPU 能力精选的 4 个模型（`qwen3.5:4b` 默认 / `gemma3:4b` / `qwen3-vl:4b` / `minicpm-v4.6`），标注体积与适用场景，显示**「✓ 已安装 / ● 使用中」**状态，一键**「拉取」**；详见[视觉模型](#-视觉模型) |
 | **自定义模型** | 手动填写**准确的模型名称**（须与 Ollama 仓库完全一致，含冒号后的尺寸），点「拉取」即向 Ollama 发送指令；名称格式会在服务端校验，填错立即报错 |
 | **拉取进度** | 有任务时出现进度条（百分比 + 当前阶段），3 秒刷新一次，启动自检触发的自动拉取同样显示在这里 |
 
 「📡 推送设备」标签以设备卡片列表管理多台 Note4：
 
 - 每台设备字段：名称（唯一）、设备 MAC、API Key、API 地址、页面（1–5）、抖动（dither）、显示模式（黑白 1-bit 默认 / 16 灰阶 4-bit）
-- **第一台设备即默认设备**；每张卡片支持 编辑 / 删除 / 设为默认
+- 每张卡片支持 编辑 / 删除；不再有「默认设备」概念，推送时在面板选择「全部设备」或某一台设备
 - **从云端获取**：调用极趣云 `GET https://cloud.zectrix.com/open/v1/devices`（请求头 `X-API-Key`），列出账号下的设备（`deviceId` / `alias` / `board`），点击即可预填到添加表单
 - **删除规则**：被定时任务引用的设备禁止删除；至少保留一台设备；设备改名会同步更新定时任务里的设备引用（`__all__` 为保留字，不可用作设备名）
 - 设备以 `config.json` 的 `devices` 数组为唯一来源，`push_settings` 仅作旧版单设备配置的兼容镜像，加载时自动迁移
 - **多设备推送方式**：`push_settings.multi_device_mode` 为 `same`（默认，一次选片推送到全部目标设备，只消耗一张）或 `distinct`（每台设备各选一张互不重复的照片）；可在配置页该标签顶部的两段开关中切换
-- 面板「选片并推送」在 ≥2 台设备时默认选中「全部设备（当前方式）」；「今日推送」按批次展示全部记录：相同照片批次列出全部设备，不同照片批次按设备逐行对应显示收到的照片，旧记录按单设备卡片展示
+- 面板「选片并推送」在 ≥2 台设备时默认选中「全部设备（当前方式）」；「今日推送」只展示**最近一次推送**：相同照片只显示一张并列出收到该照片的全部设备，不同照片按设备逐行对应显示，旧记录按单设备卡片展示
 
 ### 📋 日志
 
@@ -220,8 +220,8 @@ docker compose up -d --build
 | `OLLAMA_BASE_URL` | `http://ollama:11434` | Ollama 服务地址 |
 | `OLLAMA_MODEL` | `qwen3.5:4b` | AI 模型 |
 | `CPU_THREADS` | `0`（自动检测）| CPU 线程数 |
-| `API_KEY` | — | 极趣云 API Key（仅作用于默认设备 `devices[0]` 与 `push_settings`） |
-| `DEVICE_MAC` | — | 设备 MAC 地址（仅作用于默认设备 `devices[0]` 与 `push_settings`） |
+| `API_KEY` | — | 极趣云 API Key（旧版兼容：仅作用于第一台设备 `devices[0]` 与 `push_settings`） |
+| `DEVICE_MAC` | — | 设备 MAC 地址（旧版兼容：仅作用于第一台设备 `devices[0]` 与 `push_settings`） |
 | `PHOTO_DIR` | `/photos` | 照片目录 |
 | `DATA_DIR` | `/data` | 数据目录 |
 | `FILTER_ENABLED` | `true` | 是否启用规则过滤 |
@@ -249,7 +249,7 @@ docker compose up -d --build
   },
   "ollama": {
     "base_url": "http://ollama:11434",   // Docker 内使用服务名；本地运行改为 http://localhost:11434
-    "model": "qwen3.5:4b",               // 视觉模型，可换成 qwen3.5:2b / minicpm-v4.6
+    "model": "qwen3.5:4b",               // 视觉模型，可换成 gemma3:4b / qwen3-vl:4b / minicpm-v4.6
     "num_thread": 0,                     // 0=自动检测CPU核心数
     "temperature": 0.7,
     "disable_think": true                // 关闭模型的"思考"输出，避免污染 JSON
@@ -269,10 +269,10 @@ docker compose up -d --build
 ```
 
 > - `devices` 数组是**唯一的设备来源**，每项字段：`name`（唯一）、`device_mac`、`api_key`、`api_base`、`page_id`（1–5）、`dither`、`bit_depth`（1 或 4，默认 1）
-> - **第一台设备**（`devices[0]`）为默认设备；不指定设备时推送到默认设备
-> - `push_settings` 仅作为旧版单设备配置的兼容镜像：加载时自动把旧配置迁移到 `devices[0]`，保存默认设备时同步更新；`cleanup_old_images`、`multi_device_mode` 等非设备字段仍保留在其中
+> - 没有「默认设备」概念：`devices` 中所有设备平级；推送时在面板选择「全部设备」或某一台设备。CLI 不传 `--device` 时推送到**全部设备**
+> - `push_settings` 仅作为旧版单设备配置的兼容镜像：加载时自动把旧配置迁移到第一台设备 `devices[0]`，保存第一台设备时同步更新；`cleanup_old_images`、`multi_device_mode` 等非设备字段仍保留在其中
 > - `push_settings.multi_device_mode`：`same`（默认，多设备同一照片）/ `distinct`（多设备各选一张互不重复）；旧配置缺失时自动回退 `same`
-> - 环境变量 `API_KEY` / `DEVICE_MAC` 只作用于默认设备（`devices[0]`）和 `push_settings`，不会影响其他设备
+> - 环境变量 `API_KEY` / `DEVICE_MAC` 只作用于第一台设备（`devices[0]`，旧版单设备兼容）和 `push_settings`，不会影响其他设备；多设备请在配置页或 `devices` 数组里维护
 
 多设备示例：
 
@@ -356,19 +356,17 @@ python score.py run
 python score.py rescore
 python score.py rescore --all
 
-# 选片并推送（默认推送到第一台设备）
+# 选片并推送全部设备（按 multi_device_mode 分发：same 同图 / distinct 各不同图）
 python push.py push
+python push.py push --all
 
-# 指定设备：按设备名匹配，找不到时按 MAC（大小写不敏感）兜底
+# 只推指定单台设备：按设备名匹配，找不到时按 MAC（大小写不敏感）兜底
 python push.py push --device "客厅 Note4"
 python push.py push --device AA:BB:CC:DD:EE:FF
 
-# 推送到全部已配置设备（按 multi_device_mode 分发：same 同图 / distinct 各不同图）
-python push.py push --all
-
-# 一键全流程指定设备 / 全部设备（行为一致）
+# 一键全流程：默认全部设备，也可只推某一台
+python score.py auto --push
 python score.py auto --push --device "书房 Note4"
-python score.py auto --push --all
 
 # 查看统计
 python score.py stats
@@ -383,8 +381,8 @@ python score.py search 风景
 python score.py retry
 ```
 
-> `--device` 找不到匹配设备，或该设备缺少 MAC / API Key 时会明确报错并以非 0 退出，**不会**回退到第一台设备；不传 `--device` 才使用默认设备（`devices[0]`）。
-> `--all` 与 `--device` 互斥：先校验全部目标设备的 MAC/API Key（任意一台缺失即整体退出，不消耗选片记录），再按 `multi_device_mode` 推送；任一台失败不影响其余设备，最终退出码非 0。推送历史每条记录带 `mode`（`single` / `same` / `distinct`）与同批次共享的 `batch_id`。
+> 不传 `--device`（或显式 `--all`）时推送到全部已配置设备；`--device` 与 `--all` 互斥。`--device` 找不到匹配设备，或该设备缺少 MAC / API Key 时会明确报错并以非 0 退出，不会回退到别的设备。
+> 全部设备模式下先校验所有目标设备的 MAC/API Key（任意一台缺失即整体退出，不消耗选片记录），再按 `multi_device_mode` 推送；任一台失败不影响其余设备，最终退出码非 0。推送历史每条记录带 `mode`（`single` / `same` / `distinct`）与同批次共享的 `batch_id`。
 
 ### 🧹 无意义照片过滤
 
@@ -422,20 +420,25 @@ python score.py rescore --all     # 全库重新评分
 
 ### 🤖 视觉模型
 
-默认使用 **`qwen3.5:4b`**（3.3–4.0GB）理解照片内容、生成评分与描述。相比早期的 `qwen2.5vl:7b`（4.7GB）：
+默认使用 **`qwen3.5:4b`**（约 3.4GB）理解照片内容、生成评分与描述：
 
-- 体积小 ~30%，prompt token 从 1112 降到 408，CPU 上更快
-- 2026-10 的新统一多模态家族，视觉理解与描述生成同代更新
+- 4B 级统一多模态模型，视觉理解与中文描述质量/速度平衡，适合纯 CPU 的 NAS
 - 评分、描述、场景、主体、景别、回忆价值全部由同一个模型一次输出
+- 相比 7B/9B 视觉模型，在 8 线程 CPU 上单张耗时低得多；9B 质量更高但纯 CPU 全库评分慢数倍，不建议作为默认
 
-需要更轻量时可自行更换（改 `ollama.model` 即可，无需改代码）：
+推荐清单（配置页可一键拉取，改 `ollama.model` 即可切换）：
 
 | 模型 | 体积 | 适合场景 |
 |---|---|---|
-| `qwen3.5:4b`（默认） | 3.3–4.0GB | 质量与速度平衡 |
-| `qwen3.5:2b` | 2.7–3.1GB | 内存/CPU 吃紧，接受轻微质量损失 |
-| `minicpm-v4.6` | 1.6GB | 极限轻量，1.8MP 图只编 640 token |
+| `qwen3.5:4b`（默认） | 约 3.4GB | 质量与速度平衡，中文照片描述稳 |
+| `gemma3:4b` | 约 3.3GB | CPU 备选：描述自然、速度较快；内部固定缩放图像，尺寸压力小 |
+| `qwen3-vl:4b` | 约 3.3GB | 识别精度更高（文档/细节更强），但思考型推理偏慢，纯 CPU 日常全库不推荐 |
+| `minicpm-v4.6` | 约 1.6GB | 极致轻量（1.3B），CPU 最快，质量略低 |
 
+> 纯 CPU 建议停留在 4B 以内；`qwen3-vl:4b` 在部分 Ollama 版本下关闭思考参数可能无效导致更慢，切换前先用 `--limit 20` 试跑对比。
+
+> **启动 CPU 说明**：启动时的模型预热已限制为只生成 1 个 token 并关闭思考（`num_predict=1`、`think=false`、`keep_alive=5m`），不会像旧版那样因无限制生成把 Ollama CPU 长时间拉满；首次加载模型时仍会有短暂的加载 CPU 峰值，属于正常现象。
+>
 > ⚠️ **换模型后必须重新评分**（`python score.py rescore --all`）：不同模型的分数不可横向比较。
 > 建议先 `python score.py auto --limit 20` 验证：JSON 解析成功率 >95%、描述与「主体/景别/回忆价值」判读正常，再全量跑。
 > 若模型输出里混入思考/推理文字导致解析失败，把 `ollama.disable_think` 保持 `true`（默认已开启）。
@@ -523,10 +526,10 @@ memoir/
 改 `config.json` 的 `ollama.model` 一个字段即可，无需改代码；Docker 部署也可以直接改 `.env` 的 `OLLAMA_MODEL`：
 
 ```bash
-# 例：换更轻量的 2B —— 配置页「推荐模型」里点「拉取」即可（或在
-#    「自定义模型」输入框填完整名称后点拉取）；习惯命令行的话等价于：
-docker compose exec ollama ollama pull qwen3.5:2b
-sed -i 's/^OLLAMA_MODEL=.*/OLLAMA_MODEL=qwen3.5:2b/' .env
+# 例：换轻量的 minicpm-v4.6 或 CPU 备选 gemma3:4b —— 配置页「推荐模型」里点「拉取」即可
+#    （或在「自定义模型」输入框填完整名称后点拉取）；习惯命令行的话等价于：
+docker compose exec ollama ollama pull minicpm-v4.6
+sed -i 's/^OLLAMA_MODEL=.*/OLLAMA_MODEL=minicpm-v4.6/' .env
 docker compose up -d webui
 ```
 

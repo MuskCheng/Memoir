@@ -1028,22 +1028,24 @@ function loadTodayPush() {
     .then(function (r) { return r.json(); })
     .then(function (data) {
       var items = data.items || [];
-      var deviceNames = [];
-      items.forEach(function (it) {
-        if (it.device && deviceNames.indexOf(it.device) === -1) deviceNames.push(it.device);
-      });
-      document.getElementById('today-push-meta').textContent = items.length
-        ? '共 ' + items.length + ' 次推送' +
-          (deviceNames.length > 1 ? ' · ' + deviceNames.length + ' 台设备' : '')
-        : '';
       if (!items.length) {
+        document.getElementById('today-push-meta').textContent = '';
         body.innerHTML = '<div class="empty-state">今日尚未推送</div>';
         return;
       }
 
       var groups = buildTodayGroups(items);
+      var latest = groups[0];
+      var latestDevices = [];
+      latest.items.forEach(function (it) {
+        if (it.device && latestDevices.indexOf(it.device) === -1) latestDevices.push(it.device);
+      });
+      var metaParts = ['今日共 ' + items.length + ' 次推送'];
+      if (latestDevices.length > 1) metaParts.push('最近 ' + latestDevices.length + ' 台设备');
+      document.getElementById('today-push-meta').textContent = metaParts.join(' · ');
+      // 只展示最近一次推送结果：相同照片一张，不同照片按设备多张
       body.innerHTML = '<div class="today-batches">' +
-        groups.map(renderTodayGroup).join('') +
+        renderTodayGroup(latest) +
       '</div>';
     })
     .catch(function () {
@@ -1157,14 +1159,12 @@ function _fetchGallery() {
 
 var DEFAULT_API_BASE = 'https://cloud.zectrix.com/open/v1/devices';
 var deviceConfigs = [];
-var defaultDeviceName = '';
 
 function loadDeviceManager() {
   return fetch('/api/devices')
     .then(function (r) { return r.json(); })
     .then(function (data) {
       deviceConfigs = data.configs || [];
-      defaultDeviceName = data.default_name || (deviceConfigs[0] ? deviceConfigs[0].name : '');
       renderDeviceList();
     })
     .catch(function (e) {
@@ -1184,8 +1184,7 @@ function renderDeviceList() {
     return;
   }
 
-  deviceConfigs.forEach(function (d, idx) {
-    var isDefault = idx === 0 || d.name === defaultDeviceName;
+  deviceConfigs.forEach(function (d) {
     var ready = !!(d.device_mac && d.api_key);
 
     var row = document.createElement('div');
@@ -1203,13 +1202,6 @@ function renderDeviceList() {
     var name = document.createElement('span');
     name.textContent = d.name || '未命名';
     nameRow.appendChild(name);
-
-    if (isDefault) {
-      var defBadge = document.createElement('span');
-      defBadge.className = 'badge badge-default';
-      defBadge.textContent = '默认';
-      nameRow.appendChild(defBadge);
-    }
 
     var modeBadge = document.createElement('span');
     modeBadge.className = 'badge badge-mode';
@@ -1230,14 +1222,6 @@ function renderDeviceList() {
 
     var actions = document.createElement('div');
     actions.className = 'device-actions';
-
-    if (!isDefault) {
-      var defBtn = document.createElement('button');
-      defBtn.className = 'btn btn-ghost btn-sm';
-      defBtn.textContent = '设为默认';
-      defBtn.onclick = function () { setDefaultDevice(d.name); };
-      actions.appendChild(defBtn);
-    }
 
     var editBtn = document.createElement('button');
     editBtn.className = 'btn btn-ghost btn-sm';
@@ -1358,25 +1342,6 @@ function deleteDevice(name) {
       }
     })
     .catch(function (e) { showToast('删除失败：' + e.message, 'error'); });
-}
-
-function setDefaultDevice(name) {
-  fetch('/api/devices/' + encodeURIComponent(name) + '/default', { method: 'POST' })
-    .then(function (r) {
-      return r.json().catch(function () {
-        return { success: false, error: 'HTTP ' + r.status };
-      });
-    })
-    .then(function (data) {
-      if (data.success) {
-        showToast(data.message || '已设为默认设备');
-        loadDeviceManager();
-        loadDevices();
-      } else {
-        showToast(data.error || '操作失败', 'error');
-      }
-    })
-    .catch(function (e) { showToast('操作失败：' + e.message, 'error'); });
 }
 
 function openCloudModal() {
@@ -1512,14 +1477,8 @@ function loadDevices() {
     .then(function (r) { return r.json(); })
     .then(function (data) {
       var list = data.configs || [];
-      var defaultName = data.default_name || (list[0] ? list[0].name : '');
       var pushMode = data.push_mode === 'distinct' ? 'distinct' : 'same';
       var modeLabel = pushMode === 'distinct' ? '不同照片' : '相同照片';
-      var selected = defaultName;
-      if (!list.some(function (d) { return d.name === selected; })) {
-        selected = '';
-        list.forEach(function (d) { if (d.device_mac && !selected) selected = d.name; });
-      }
 
       pairs.forEach(function (pair) {
         var sel = pair.sel;
@@ -1536,11 +1495,11 @@ function loadDevices() {
         list.forEach(function (d) {
           var opt = document.createElement('option');
           opt.value = d.name;
-          opt.textContent = d.name + (d.name === defaultName ? '（默认）' : '');
+          opt.textContent = d.name;
           sel.appendChild(opt);
         });
         if (!list.length) {
-          sel.innerHTML = '<option value="">选择设备...</option>';
+          sel.innerHTML = '<option value="">请先添加设备</option>';
         } else {
           var hasPrevious = previous && Array.from(sel.options).some(function (o) {
             return o.value === previous;
@@ -1549,8 +1508,8 @@ function loadDevices() {
             sel.value = previous;
           } else if (hasAll) {
             sel.value = '__all__';
-          } else if (selected) {
-            sel.value = selected;
+          } else {
+            sel.value = list[0].name;
           }
         }
         updatePushDeviceLabel(sel, label);
@@ -1667,7 +1626,7 @@ function loadHealth() {
           '<div class="health-main">' +
             '<div class="health-title">' + item.label + '</div>' +
             '<div class="health-msg">' + escapeHtml(info.msg || '') + '</div>' +
-            (info.missing
+            (info.missing && info.missing.length
               ? '<div class="health-missing">缺少: ' + escapeHtml(info.missing.join(', ')) + '</div>'
               : '') +
           '</div>' +
@@ -1718,8 +1677,7 @@ function renderTaskList(tasks) {
       : t.schedule_type;
     var nextRun = t.next_run ? new Date(t.next_run).toLocaleString('zh-CN') : '—';
     var lastRun = t.last_run ? new Date(t.last_run).toLocaleString('zh-CN') : '从未执行';
-    var device = !t.device ? '默认设备'
-      : (t.device === '__all__' ? '全部设备' : escapeHtml(t.device));
+    var device = (!t.device || t.device === '__all__') ? '全部设备' : escapeHtml(t.device);
 
     return '<div class="task-item">' +
       '<div class="task-icon">' + icon + '</div>' +
@@ -1823,33 +1781,23 @@ function openTaskModal(taskData) {
   var devSel = document.getElementById('task-device');
   fetch('/api/devices').then(function (r) { return r.json(); }).then(function (d) {
     var list = d.configs || [];
-    var defaultName = d.default_name || (list[0] ? list[0].name : '');
-    var includeAll = list.length >= 2 || !!(taskData && taskData.device === '__all__');
     devSel.innerHTML = '';
-    if (!list.length) {
-      devSel.innerHTML = '<option value="">默认设备</option>';
+    var allOpt = document.createElement('option');
+    allOpt.value = '__all__';
+    allOpt.textContent = '全部设备（按多设备推送方式）';
+    devSel.appendChild(allOpt);
+    list.forEach(function (dev) {
+      var opt = document.createElement('option');
+      opt.value = dev.name;
+      opt.textContent = dev.name;
+      devSel.appendChild(opt);
+    });
+    var want = (taskData && taskData.device) ? taskData.device : '__all__';
+    if (want && want !== '__all__' && list.some(function (dev) { return dev.name === want; })) {
+      devSel.value = want;
     } else {
-      if (includeAll) {
-        var allOpt = document.createElement('option');
-        allOpt.value = '__all__';
-        allOpt.textContent = '全部设备（按多设备推送方式）';
-        devSel.appendChild(allOpt);
-      }
-      list.forEach(function (dev) {
-        var opt = document.createElement('option');
-        opt.value = dev.name;
-        opt.textContent = dev.name + (dev.name === defaultName ? '（默认）' : '');
-        devSel.appendChild(opt);
-      });
+      devSel.value = '__all__';
     }
-    var fallback = defaultName;
-    if (!list.some(function (dev) { return dev.name === fallback; })) {
-      fallback = (list.find(function (dev) { return dev.device_mac; }) || list[0] || {}).name || '';
-    }
-    var want = (taskData && taskData.device) ? taskData.device : fallback;
-    if (want === '__all__' && includeAll) devSel.value = '__all__';
-    else if (want && list.some(function (dev) { return dev.name === want; })) devSel.value = want;
-    else if (fallback) devSel.value = fallback;
   }).catch(function () {});
 
   modal.classList.add('show');

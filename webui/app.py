@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Memoir Web 管理后台
+记忆相册（Memoir）Web 管理后台
 Flask 应用，提供 Docker 部署的管理界面
 """
 
@@ -243,39 +243,66 @@ def check_ollama():
         return status
 
 
-def warmup_ollama():
-    """预热 Ollama 模型（发送轻量请求，减少首次推理延迟）"""
+def warmup_ollama(verbose=True):
+    """轻量预热 Ollama 模型（只加载模型 + 生成 1 个 token，避免占满 CPU）
+
+    旧实现没有 num_predict/think 限制，思考型模型会持续生成推理内容，
+    在纯 CPU NAS 上表现为启动后 Ollama CPU 长时间 99%。这里显式限制为
+    1 token、关闭 thinking，并缩短 keep_alive。
+    """
     cfg = load_config()
     # Docker 环境优先使用环境变量
     base_url = os.environ.get("OLLAMA_BASE_URL") or cfg.get("ollama", {}).get("base_url", "http://localhost:11434")
-    model = cfg.get("ollama", {}).get("model", "qwen3.5:4b")
-    
-    print(f"  🚀 预热模型: {model} ...", end="", flush=True)
+    ollama_cfg = cfg.get("ollama", {}) or {}
+    model = ollama_cfg.get("model", "qwen3.5:4b")
+
+    options = {"num_predict": 1, "num_ctx": 512}
     try:
-        resp = requests.post(
-            f"{base_url}/api/generate",
-            json={"model": model, "prompt": "hi", "keep_alive": "30m"},
-            timeout=15,
-        )
+        num_thread = int(ollama_cfg.get("num_thread", 0) or 0)
+    except (TypeError, ValueError):
+        num_thread = 0
+    if num_thread > 0:
+        options["num_thread"] = num_thread
+
+    payload = {
+        "model": model,
+        "prompt": "hi",
+        "stream": False,
+        "think": False,
+        "keep_alive": "5m",
+        "options": options,
+    }
+
+    def say(msg):
+        if verbose:
+            print(msg, end="", flush=True)
+
+    say(f"  🚀 预热模型: {model} ...")
+    try:
+        resp = requests.post(f"{base_url}/api/generate", json=payload, timeout=20)
+        # 老版本 Ollama 不认识 think 字段时会返回 4xx，去掉后重试一次
+        if resp.status_code >= 400 and "think" in (resp.text or ""):
+            payload.pop("think", None)
+            resp = requests.post(f"{base_url}/api/generate", json=payload, timeout=20)
         if resp.status_code == 200:
-            print(" ✅")
+            say(" ✅")
             return True
-        else:
-            print(f" ⚠️ (状态码: {resp.status_code})")
-            return False
+        say(f" ⚠️ (状态码: {resp.status_code})")
+        return False
     except requests.Timeout:
-        print(" ⏩ (后台继续)")
+        say(" ⏩ (已超时，不阻塞启动)")
         return False
     except Exception as e:
-        print(f" ⚠️ ({e})")
+        say(f" ⚠️ ({e})")
         return False
 
 # ─── 模型自动拉取（启动时自检，无需人工干预）────────────────────
 # 推荐模型清单：配置页「推荐模型」区一键拉取用，体积为官方标注的近似值。
 RECOMMENDED_MODELS = [
-    {"name": "qwen3.5:4b", "size": "3.3–4.0GB", "desc": "质量与速度平衡，本项目默认", "default": True},
-    {"name": "qwen3.5:2b", "size": "2.7–3.1GB", "desc": "内存/CPU 吃紧时用，轻微质量损失"},
-    {"name": "minicpm-v4.6", "size": "1.6GB", "desc": "极限轻量，CPU 最快"},
+    {"name": "qwen3.5:4b", "size": "约 3.4GB", "desc": "质量与速度平衡，中文照片描述稳，本项目默认", "default": True},
+    {"name": "gemma3:4b", "size": "约 3.3GB", "desc": "CPU 备选：描述自然、速度较快，图像内部固定缩放"},
+    {"name": "qwen3-vl:4b", "size": "约 3.3GB", "desc": "识别精度更高，但思考型推理偏慢，追精度可试"},
+    {"name": "minicpm-v4.6", "size": "约 1.6GB", "desc": "极致轻量，CPU 最快，质量略低"},
 ]
 
 # 自定义模型名的格式约束（用户手填，须与 Ollama 仓库完全一致，含 :tag）
@@ -572,8 +599,8 @@ def api_about():
     in_docker = Path("/.dockerenv").exists()
 
     return jsonify({
-        "name": "Memoir",
-        "title": "Memoir — ZecTrix Note4 岁月史书推送系统",
+        "name": "记忆相册",
+        "title": "记忆相册 — AI 照片筛选与推送系统",
         "description": "AI 驱动的照片筛选与推送系统：自动为 E-Ink 便利贴挑选一张"
                        "「值得放在桌面」的回忆照片。支持 AI 识图评分、规则过滤、"
                        "年份公平选片、定时任务与一键全流程。",
@@ -632,7 +659,7 @@ def api_update_config():
         cfg = _deep_merge(cur_cfg, new_cfg)
 
         # 兼容旧调用：仅当本次请求显式提交 push_settings 设备字段时，
-        # 才把这些字段同步到默认设备 devices[0]；多设备配置以 devices 为准。
+        # 才把这些字段同步到第一台设备 devices[0]（旧版兼容）；多设备配置以 devices 为准。
         incoming_ps = new_cfg.get("push_settings")
         device_ps_keys = ("device_mac", "api_key", "api_base", "page_id", "dither")
         if isinstance(incoming_ps, dict) and any(k in incoming_ps for k in device_ps_keys):
@@ -647,7 +674,7 @@ def api_update_config():
                     devices[0]["dither"] = bool(ps.get("dither", True))
             elif ps:
                 cfg["devices"] = [{
-                    "name": "默认设备",
+                    "name": "我的 Note4",
                     "device_mac": ps.get("device_mac", ""),
                     "api_key": ps.get("api_key", ""),
                     "api_base": ps.get("api_base", "") or DEFAULT_API_BASE,
@@ -655,7 +682,7 @@ def api_update_config():
                     "dither": bool(ps.get("dither", True)),
                 }]
 
-        # 归一化多设备推送方式（非法值回退 same），随后镜像默认设备字段
+        # 归一化多设备推送方式（非法值回退 same），随后镜像第一台设备字段
         ps_cfg = cfg.setdefault("push_settings", {})
         if not isinstance(ps_cfg, dict):
             ps_cfg = {}
@@ -663,7 +690,7 @@ def api_update_config():
         ps_cfg["multi_device_mode"] = normalize_multi_device_mode(
             ps_cfg.get("multi_device_mode"))
 
-        # 保证 push_settings 始终镜像默认设备 devices[0]
+        # 保证 push_settings 始终镜像第一台设备 devices[0]（旧版兼容）
         sync_push_settings(cfg)
 
         _save_config(cfg)
@@ -819,14 +846,10 @@ def _rename_device_tasks(old_name, new_name):
 def _device_json(cfg, message=None, **extra):
     """设备管理接口统一响应（基于当前配置）"""
     devices = cfg.get("devices", [])
-    default_name = devices[0].get("name", "") if devices else ""
-    default_mac = devices[0].get("device_mac", "") if devices else cfg.get("push_settings", {}).get("device_mac", "")
     payload = {
         "success": True,
         "devices": [d.get("name", "未命名") for d in devices],
         "configs": devices,
-        "default_name": default_name,
-        "default_mac": default_mac,
         "push_mode": normalize_multi_device_mode(
             cfg.get("push_settings", {}).get("multi_device_mode")),
     }
@@ -1022,22 +1045,6 @@ def api_delete_device(name):
     return jsonify(_device_json(cfg, message="设备已删除", deleted=removed.get("name", name)))
 
 
-@app.route("/api/devices/<path:name>/default", methods=["POST"])
-def api_set_default_device(name):
-    """设为默认设备：移到列表首位并同步 push_settings"""
-    cfg = _load_device_cfg()
-    devices = cfg.get("devices", [])
-    idx = next((i for i, d in enumerate(devices) if d.get("name") == name), None)
-    if idx is None:
-        return jsonify({"success": False, "error": f"设备不存在: {name}"}), 404
-
-    if idx != 0:
-        device = devices.pop(idx)
-        devices.insert(0, device)
-    cfg["devices"] = devices
-    sync_push_settings(cfg)
-    _save_config(cfg)
-    return jsonify(_device_json(cfg, message="已设为默认设备", device=devices[0]))
 
 @app.route("/api/action/<action>", methods=["POST"])
 def api_run_action(action):
@@ -1058,16 +1065,16 @@ def api_run_action(action):
         "build_index": None,  # 在 start() 中动态构建命令
     }
     
-    # push 命令追加设备参数（支持 __all__ 推送到全部设备）
-    if action in ("push_push",) and device_name:
-        if device_name == "__all__":
-            allowed_async[action] = [sys.executable, "push.py", "push", "--all"]
-        else:
+    # push 命令追加设备参数：空 / __all__ = 全部设备（按多设备推送方式）
+    if action == "push_push":
+        if device_name and device_name != "__all__":
             allowed_async[action] = [sys.executable, "push.py", "push", "--device", device_name]
-    if action == "score_full" and device_name:
+        else:
+            allowed_async[action] = [sys.executable, "push.py", "push", "--all"]
+    if action == "score_full":
         if device_name == "__all__":
             allowed_async[action] = [sys.executable, "score.py", "auto", "--build-index", "--push", "--all"]
-        else:
+        elif device_name:
             allowed_async[action] = [sys.executable, "score.py", "auto", "--build-index", "--push", "--device", device_name]
     
     if action not in allowed_async:
@@ -1668,7 +1675,7 @@ def api_setup_apply():
                     devices[0]["api_key"] = api_key
             else:
                 cfg["devices"] = [{
-                    "name": "默认设备",
+                    "name": "我的 Note4",
                     "device_mac": device_mac,
                     "api_key": api_key,
                     "dither": True,
@@ -1887,7 +1894,7 @@ if __name__ == "__main__":
 
     port = int(os.environ.get("WEBUI_PORT", 5000))
     host = os.environ.get("WEBUI_HOST", "0.0.0.0")
-    print(f"🌐 Memoir Web 管理后台启动: http://0.0.0.0:{port}")
+    print(f"🌐 记忆相册 Web 管理后台启动: http://0.0.0.0:{port}")
     print(f"   配置文件: {CONFIG_FILE}")
     print(f"   数据库: {DB_PATH}")
     print(f"   定时任务: {TASKS_FILE}")
@@ -1900,8 +1907,8 @@ if __name__ == "__main__":
         print("✅")
         if ostatus.get("model_loaded"):
             print(f"  📦 模型已就绪: {_model_now}")
-            # 预热模型
-            warmup_ollama()
+            # 轻量预热放到后台线程，不阻塞 Web 启动
+            threading.Thread(target=lambda: warmup_ollama(verbose=False), daemon=True).start()
         else:
             print(f"  📦 模型未安装，已在后台自动拉取: {_model_now}")
             print("     （拉取需几分钟，进度见仪表盘「Ollama 状态」卡片）")

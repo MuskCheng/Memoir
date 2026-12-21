@@ -949,8 +949,8 @@ def main():
     p_auto.add_argument("--build-index", action="store_true", help="先建立/更新索引，再评分")
     p_auto.add_argument("--push", action="store_true", help="评分完成后自动选片推送")
     push_target = p_auto.add_mutually_exclusive_group()
-    push_target.add_argument("--device", default="", help="指定推送设备名称")
-    push_target.add_argument("--all", action="store_true", help="推送到全部已配置设备")
+    push_target.add_argument("--device", default="", help="只推送到指定单台设备")
+    push_target.add_argument("--all", action="store_true", help="推送到全部已配置设备（不指定 --device 时默认如此）")
     
     # 重试命令
     sub.add_parser("retry", help="重试失败的照片")

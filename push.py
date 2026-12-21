@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-ZecTrix Note4 岁月史书推送系统 v1.0
+记忆相册 · ZecTrix Note4 推送系统 v1.0
 整合 photo-analyzer 的工程化优点：
 - 集中式配置管理 (config.json)
 - 完善日志系统 (logging 模块)
@@ -71,13 +71,13 @@ FONT_FILE = CFG.get("paths", {}).get("font_file", SCRIPT_DIR / "ark-pixel-12px-m
 OUTPUT_FILE = CFG.get("paths", {}).get("output_file", SCRIPT_DIR / "zectrix_today.jpg")
 
 # 推送配置（设备列表从 config 获取）
-# 为保持向后兼容，push_settings 作为默认设备配置兜底
+# 为保持向后兼容，push_settings 作为旧版单设备配置兜底
 _DEFAULT_DEVICE = CFG.get("devices") or []
 if not _DEFAULT_DEVICE:
     # 从旧 push_settings 构建设备
     ps = CFG.get("push_settings", {})
     _DEFAULT_DEVICE = [{
-        "name": "默认设备",
+        "name": "我的 Note4",
         "device_mac": ps.get("device_mac", ""),
         "api_key": ps.get("api_key", ""),
         "api_base": ps.get("api_base", "https://cloud.zectrix.com/open/v1/devices"),
@@ -96,8 +96,8 @@ def _get_devices():
 def get_device_config(name=None):
     """获取设备配置。
 
-    name 为空返回默认设备（devices[0]）；传入名称时先按 name 精确匹配，
-    找不到再按 device_mac（大小写不敏感）匹配；都找不到返回 None。
+    传入名称时先按 name 精确匹配，找不到再按 device_mac（大小写不敏感）匹配；
+    都找不到返回 None。name 为空时返回设备列表第一台（旧版单设备内部兜底）。
     """
     devices = _get_devices()
     if not devices:
@@ -927,15 +927,15 @@ def push_multi_device(targets, mode, batch_id):
 
 # ─── CLI 入口 ────────────────────────────────────────────────────
 def main():
-    parser = argparse.ArgumentParser(description="ZecTrix Note4 岁月史书推送系统 v2.0")
+    parser = argparse.ArgumentParser(description="记忆相册 · ZecTrix Note4 推送系统 v2.0")
     sub = parser.add_subparsers(dest="command")
     
     # 选片并推送（可选指定设备，或 --all 推送到全部设备）
     p = sub.add_parser("push", help="选片并推送到设备")
     target_group = p.add_mutually_exclusive_group()
-    target_group.add_argument("--device", default="", help="设备名称或 MAC（默认使用第一个）")
+    target_group.add_argument("--device", default="", help="只推送到指定单台设备（名称或 MAC）")
     target_group.add_argument("--all", action="store_true",
-                              help="推送到全部已配置设备（按多设备推送方式分发）")
+                              help="推送到全部已配置设备（按多设备推送方式分发；不指定 --device 时默认如此）")
     
     # 仅选片（不推送）
     sub.add_parser("select", help="仅选片（不推送）")
@@ -952,7 +952,8 @@ def main():
     if args.command == "push":
         batch_id = f"{datetime.now().strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:10]}"
 
-        if args.all:
+        # 不指定 --device（或显式 --all）时推送到全部已配置设备
+        if args.all or not args.device:
             targets, err = resolve_target_devices(select_all=True)
             if err:
                 log.error(err)
@@ -966,7 +967,7 @@ def main():
             sys.exit(0 if ok else 1)
 
         # 单台设备：先解析并校验设备，避免设备无效时仍消耗选片记录
-        targets, err = resolve_target_devices(args.device or "", select_all=False)
+        targets, err = resolve_target_devices(args.device, select_all=False)
         if err:
             log.error(err)
             sys.exit(1)

@@ -188,7 +188,7 @@ DEFAULT_API_BASE = "https://cloud.zectrix.com/open/v1/devices"
 
 # ─── 默认配置 ──────────────────────────────────────────────────
 DEFAULT_CONFIG = {
-    "project_name": "Memoir - ZecTrix Note4",
+    "project_name": "记忆相册",
     "version": get_version(),
     "paths": {
         "photo_dir": "/photos",
@@ -309,7 +309,7 @@ DEFAULT_CONFIG = {
     },
     "devices": [
         {
-            "name": "默认设备",
+            "name": "我的 Note4",
             "device_mac": "",
             "api_key": "",
             "dither": True,
@@ -491,7 +491,7 @@ def normalize_multi_device_mode(value):
 
 
 def sync_push_settings(cfg):
-    """把 devices[0]（默认设备）同步镜像到 push_settings（向后兼容）
+    """把第一台设备 devices[0] 同步镜像到 push_settings（旧版单设备兼容）
 
     push_settings 中的 cleanup_old_images、multi_device_mode 等非设备字段保持不变。
     """
@@ -559,7 +559,7 @@ def _migrate_devices(cfg):
         len(devices) == 1 and _is_placeholder_device(devices[0])
     )
     if legacy_only and ps_has_values:
-        placeholder_name = "默认设备"
+        placeholder_name = "我的 Note4"
         if devices and str(devices[0].get("name", "")).strip():
             placeholder_name = devices[0]["name"]
         placeholder_bit_depth = (
@@ -579,7 +579,7 @@ def _migrate_devices(cfg):
         }]
     elif not devices:
         devices = [{
-            "name": "默认设备",
+            "name": "我的 Note4",
             "device_mac": "",
             "api_key": "",
             "api_base": ps.get("api_base", "") or api_base_default,
@@ -591,7 +591,7 @@ def _migrate_devices(cfg):
     # 补齐每个设备的必需字段（不重命名字段）
     for i, d in enumerate(devices):
         if not str(d.get("name", "") or "").strip():
-            d["name"] = "默认设备" if i == 0 else f"设备{i + 1}"
+            d["name"] = "我的 Note4" if i == 0 else f"设备{i + 1}"
         if "device_mac" not in d or d.get("device_mac") is None:
             d["device_mac"] = ""
         if "api_key" not in d or d.get("api_key") is None:
@@ -663,6 +663,9 @@ def _apply_migrations(cfg):
             if key not in cf:
                 cf[key] = copy.deepcopy(value)
 
+    # 项目中文名统一为「记忆相册」（project_name 非用户可配置项，迁移旧名称）
+    cfg["project_name"] = "记忆相册"
+
     # 多设备推送方式归一化（缺失/旧配置/非法值统一回退 same，幂等）
     ps = cfg.setdefault("push_settings", {})
     if not isinstance(ps, dict):
@@ -670,7 +673,7 @@ def _apply_migrations(cfg):
         cfg["push_settings"] = ps
     ps["multi_device_mode"] = normalize_multi_device_mode(ps.get("multi_device_mode"))
 
-    # 默认设备镜像回 push_settings，确保旧字段与 devices 保持一致
+    # 第一台设备镜像回 push_settings，确保旧字段与 devices 保持一致
     sync_push_settings(cfg)
 
 

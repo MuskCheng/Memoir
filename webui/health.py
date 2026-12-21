@@ -444,20 +444,36 @@ def try_pull_model(cfg):
 
 
 def warmup_model(cfg):
-    """预热模型"""
+    """轻量预热模型（只生成 1 个 token、关闭 thinking，避免占满 CPU）"""
     import requests
-    base_url = cfg.get("ollama", {}).get("base_url", "http://localhost:11434")
-    model = cfg.get("ollama", {}).get("model", "qwen3.5:4b")
+    ollama_cfg = cfg.get("ollama", {}) or {}
+    base_url = ollama_cfg.get("base_url", "http://localhost:11434")
+    model = ollama_cfg.get("model", "qwen3.5:4b")
+    options = {"num_predict": 1, "num_ctx": 512}
+    try:
+        num_thread = int(ollama_cfg.get("num_thread", 0) or 0)
+    except (TypeError, ValueError):
+        num_thread = 0
+    if num_thread > 0:
+        options["num_thread"] = num_thread
+    payload = {
+        "model": model,
+        "prompt": "hi",
+        "stream": False,
+        "think": False,
+        "keep_alive": "5m",
+        "options": options,
+    }
     log.info(f"  🔥 预热模型: {model} ...")
     try:
-        resp = requests.post(
-            f"{base_url}/api/generate",
-            json={"model": model, "prompt": "hi", "keep_alive": "30m"},
-            timeout=120,
-        )
+        resp = requests.post(f"{base_url}/api/generate", json=payload, timeout=20)
+        if resp.status_code >= 400 and "think" in (resp.text or ""):
+            payload.pop("think", None)
+            resp = requests.post(f"{base_url}/api/generate", json=payload, timeout=20)
         if resp.status_code == 200:
             log.info("  ✅ 模型就绪")
             return True
+        log.warning(f"  ⚠️ 预热失败: HTTP {resp.status_code}")
     except Exception as e:
         log.warning(f"  ⚠️ 预热超时或失败: {e}")
     return False
