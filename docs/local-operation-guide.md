@@ -407,10 +407,6 @@ docker compose up -d ollama webui
 # 访问 http://localhost:5000
 ```
 
-**方式三：飞牛 fnOS 应用包（可选）**
-
-在仓库根目录执行 `bash scripts/build_fnos.sh`，得到 `dist/memoir-<版本>.fpk`，在 fnOS 应用中心手动安装即可；安装向导会询问端口、照片目录绝对路径与默认模型。原有 Docker Compose 方式不受影响，两种方式不要同时运行（容器名与默认端口相同）。详见 README「飞牛 fnOS（.fpk 应用包，可选）」。
-
 **方式二：本地 PC 环境**（用于全量评分时实时监控）
 
 ```bash

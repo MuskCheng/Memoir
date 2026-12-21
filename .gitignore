@@ -29,11 +29,6 @@ zectrix_today.jpg
 # Docker
 .env
 
-# fnOS 打包产物 / 本地工具
-*.fpk
-fnpack
-fnpack.exe
-
 # 配置文件（含敏感信息，首次运行自动生成）
 config.json
 

@@ -64,30 +64,6 @@ docker compose exec ollama ollama pull qwen3.5:4b
 
 > **有 NVIDIA GPU？** 编辑 `docker-compose.yml`，取消 Ollama 服务中 `deploy` 部分的注释，安装 [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html) 后重启。
 
-### 飞牛 fnOS（.fpk 应用包，可选）
-
-项目同时提供飞牛 fnOS 应用包，方便在 fnOS 应用中心一键安装/升级；**根目录 `docker-compose.yml` 与 Docker 部署方式完全保留，两者共用同一份代码与 `Dockerfile`**。
-
-应用包目录为 `fnos/`（标准 fnpack 项目结构），打包脚本 `scripts/build_fnos.sh` 会在最后生成 `dist/memoir-<版本>.fpk`：
-
-```bash
-# 1. 下载 fnpack 并加入 PATH（或放到仓库根目录 / 用 FNOS_FNPACK 指定路径）
-#    https://developer.fnnas.com/docs/cli/fnpack/
-# 2. 在仓库根目录构建（默认 --nosign 无签名包，自用本地安装即可）
-bash scripts/build_fnos.sh
-# 输出：dist/memoir-<版本>.fpk（当前为 memoir-1.5.3.fpk）
-```
-
-安装与使用：
-
-1. fnOS 应用中心 → 手动安装 → 选择 `dist/memoir-*.fpk`（未签名包会提示安全确认，本地自用确认继续即可）。
-2. 安装向导填写三项：**WebUI 访问端口**（默认 `5000`）、**照片目录**（NAS 上的绝对路径，例如 `/vol1/1000/Photos`）、**默认视觉模型**（默认 `qwen3.5:4b`，可选 `gemma3:4b` / `qwen3-vl:4b` / `minicpm-v4.6`）。
-3. 安装完成后从 fnOS 桌面打开「记忆相册」。首次启动会拉取基础镜像、构建应用镜像并拉取模型，需要网络和几分钟；进度可在 Web UI 面板查看，也可执行 `docker exec ollama ollama pull qwen3.5:4b`。
-4. 命令行安装：`appcenter-cli install-fpk dist/memoir-<版本>.fpk --env config.env`（`config.env` 写入 `wizard_webui_port`、`wizard_photo_dir`、`wizard_model`）。
-
-> **数据与互斥**：应用数据在 fnOS 应用数据目录（通常是 `/vol1/@appdata/memoir/data`，含 `config.json`、评分库、推送历史），Ollama 模型在 `/vol1/@appdata/memoir/ollama`，照片目录以只读方式挂载进容器 `/photos`。fpk 与 Docker 模式使用相同的容器名（`memoir` / `ollama`）和默认端口 `5000`，**不要同时运行**；从 Docker 模式切换前先 `docker compose down`，或在安装向导里换一个端口。
-> **签名**：自用无需证书；若以后要提交应用中心，参考飞牛[应用签名](https://developer.fnnas.com/docs/quick-started/app-signing/)导入证书后运行 `FNOS_SIGN=1 bash scripts/build_fnos.sh`。
-
 ---
 
 ## 🌐 浏览器管理（主推操作方式）
@@ -481,8 +457,6 @@ memoir/
 ├── orientation.py           # 照片方向检查与修正（EXIF Orientation）
 ├── config_module.py         # 统一配置模块 + 路径工具
 ├── DESIGN.md                # WebUI 设计规范（墨纸主题 token / 组件 / 页面规则）
-├── fnos/                    # 飞牛 fnOS 应用包（manifest / compose / cmd / wizard / 图标）
-├── scripts/build_fnos.sh    # 构建 fnOS 安装包 dist/memoir-<版本>.fpk
 ├── Dockerfile               # Docker 构建
 ├── docker-compose.yml       # Docker 编排
 ├── webui/                   # 🌐 Web 管理面板（主推入口）
