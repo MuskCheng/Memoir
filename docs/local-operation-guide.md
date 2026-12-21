@@ -380,7 +380,7 @@ cd /path/to/data
 python score.py import results.jsonl
 
 # Docker 环境
-docker compose run --rm -v $(pwd)/results.jsonl:/data/results.jsonl memoir score.py import /data/results.jsonl
+docker compose run --rm -v $(pwd)/results.jsonl:/data/results.jsonl webui score.py import /data/results.jsonl
 ```
 
 导入日志：
@@ -422,10 +422,10 @@ python webui/app.py
 
 | 页面 | 功能 |
 |------|------|
-| 📊 面板 | 系统概览 + **实时进度条**（评分时自动弹出，含 8 项统计指标） |
+| 📊 面板 | 系统概览 + **实时进度条**（评分时自动弹出，含 8 项统计指标）；「今日推送」按批次展示每台设备收到的照片 |
 | 🖼️ 已评分 | 缩略图卡片浏览评分结果，按评分排序 / 场景筛选（中文显示）/ 搜索 |
 | ⏰ 定时任务 | 创建/编辑/启用/禁用定时计划任务 |
-| ⚙️ 配置 | 分段标签（路径 / AI 模型 / 推送设备 / 评分）在线编辑，底部粘性保存栏；支持多设备管理与「从云端获取」设备 |
+| ⚙️ 配置 | 分段标签（路径 / AI 模型 / 推送设备 / 评分）在线编辑，底部粘性保存栏；支持多设备管理、「从云端获取」设备与相同/不同照片推送方式切换 |
 | 📋 日志 | 实时日志，支持搜索、级别筛选、自动刷新与复制 |
 | 🔧 操作 | 一键执行增量评分、选片、推送等操作，无需命令 |
 
@@ -495,11 +495,14 @@ wc -l /path/to/index.txt
       "page_id": 1,
       "bit_depth": 1
     }
-  ]
+  ],
+  "push_settings": {
+    "multi_device_mode": "same"
+  }
 }
 ```
 
-> 设备以 `devices` 数组为准，**第一台即默认设备**；`push_settings` 仅作旧版单设备配置的兼容镜像，加载时自动迁移。多设备可继续往数组里追加，CLI 用 `--device "设备名或MAC"` 指定；`bit_depth: 4` 为 16 灰阶（固件需 ≥3.7.9）。
+> 设备以 `devices` 数组为准，**第一台即默认设备**；`push_settings` 仅作旧版单设备配置的兼容镜像，加载时自动迁移。多设备可继续往数组里追加，CLI 用 `--device "设备名或MAC"` 指定单台，或用 `--all` 推全部设备；`push_settings.multi_device_mode` 为 `same`（全部设备同一张，默认）或 `distinct`（每台各选一张互不重复），也可在配置页「推送设备」顶部切换。`bit_depth: 4` 为 16 灰阶（固件需 ≥3.7.9）。
 
 ### 第四步：启动 Web UI（核心操作）
 
@@ -754,7 +757,7 @@ scp results.jsonl user@NAS_IP:/data/
 
 # ====== Docker 环境 ======
 docker compose run --rm -v $(pwd)/results.jsonl:/data/results.jsonl \
-  memoir score.py import /data/results.jsonl
+  webui score.py import /data/results.jsonl
 ```
 
 ### 日常维护
@@ -763,10 +766,10 @@ docker compose run --rm -v $(pwd)/results.jsonl:/data/results.jsonl \
 # ====== Docker/NAS 环境（每天） ======
 
 # 增量评分（只处理新增照片，通常几分钟）
-docker compose run --rm memoir score.py run
+docker compose run --rm webui score.py run
 
-# 选片推送（默认第一台设备；多设备可加 --device "设备名或MAC"）
-docker compose run --rm memoir push.py push
+# 选片推送（默认第一台设备；--device "设备名或MAC" 推单台；--all 推全部设备，按配置的相同/不同照片方式分发）
+docker compose run --rm webui push.py push
 ```
 
 ---
