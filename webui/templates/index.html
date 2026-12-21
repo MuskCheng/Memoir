@@ -187,11 +187,11 @@
     <div class="grid two-col">
       <div class="card">
         <div class="label">Ollama 地址</div>
-        <div class="value" style="font-size:16px;" id="cfg-ollama-url">-</div>
+        <div class="value value-sm" id="cfg-ollama-url">-</div>
       </div>
       <div class="card">
         <div class="label">Ollama 状态</div>
-        <div class="value" style="font-size:16px;" id="dashboard-ollama-status">
+        <div class="value value-sm" id="dashboard-ollama-status">
           <span class="ollama-status-line">
             <span id="ollama-status-dot" class="status-dot"></span>
             <span id="ollama-status-text">检测中...</span>
@@ -209,7 +209,7 @@
       </div>
       <div class="card">
         <div class="label">数据库大小</div>
-        <div class="value" style="font-size:16px;" id="cfg-db-size">-</div>
+        <div class="value value-sm" id="cfg-db-size">-</div>
       </div>
     </div>
 
@@ -261,10 +261,10 @@
     </div>
 
     <div class="grid" id="health-env-grid">
-      <div class="card"><div class="label">运行环境</div><div class="value" style="font-size:16px;" id="health-env-type">-</div></div>
-      <div class="card"><div class="label">Python 版本</div><div class="value" style="font-size:16px;" id="health-python-ver">-</div></div>
-      <div class="card"><div class="label">CPU 核数</div><div class="value" style="font-size:16px;" id="health-cpu-count">-</div></div>
-      <div class="card"><div class="label">GPU</div><div class="value" style="font-size:16px;" id="health-gpu">-</div></div>
+      <div class="card"><div class="label">运行环境</div><div class="value value-sm" id="health-env-type">-</div></div>
+      <div class="card"><div class="label">Python 版本</div><div class="value value-sm" id="health-python-ver">-</div></div>
+      <div class="card"><div class="label">CPU 核数</div><div class="value value-sm" id="health-cpu-count">-</div></div>
+      <div class="card"><div class="label">GPU</div><div class="value value-sm" id="health-gpu">-</div></div>
     </div>
 
     <div id="health-items" class="health-list">
@@ -505,7 +505,7 @@
         <p>最近 200 行日志</p>
       </div>
       <div class="header-actions">
-        <button class="btn btn-ghost btn-sm" onclick="loadLogs()">
+        <button class="btn btn-ghost" onclick="loadLogs()">
           <svg class="ic"><use href="#i-refresh"/></svg> 刷新
         </button>
       </div>
@@ -527,7 +527,7 @@
         <input type="checkbox" id="log-auto" checked onchange="toggleLogAutoRefresh(this)">
         自动刷新
       </label>
-      <button class="btn btn-ghost btn-sm" onclick="copyLogs()">
+      <button class="btn btn-ghost" onclick="copyLogs()">
         <svg class="ic"><use href="#i-copy"/></svg> 复制
       </button>
     </div>
@@ -611,7 +611,7 @@
           <h4><svg class="ic"><use href="#i-hourglass"/></svg> 增量评分</h4>
           <p>处理新增照片，支持实时进度</p>
         </div>
-        <button class="btn btn-primary btn-sm" onclick="runLongTask('score_run', this)">执行</button>
+        <button class="btn btn-ghost btn-sm" onclick="runLongTask('score_run', this)">执行</button>
       </div>
 
       <div class="action-group-title">选片推送</div>
@@ -636,7 +636,7 @@
           <h4><svg class="ic"><use href="#i-refresh"/></svg> 补评语义字段</h4>
           <p>给老照片补上「主体 / 景别 / 回忆价值」</p>
         </div>
-        <button class="btn btn-primary btn-sm" onclick="runLongTask('rescore', this)">执行</button>
+        <button class="btn btn-ghost btn-sm" onclick="runLongTask('rescore', this)">执行</button>
       </div>
       <div class="action-card">
         <div class="info">
@@ -688,18 +688,18 @@
 
     <div class="label" style="margin-bottom:8px;">运行环境</div>
     <div class="grid" style="margin-bottom:16px;" id="about-env-grid">
-      <div class="card"><div class="label">运行方式</div><div class="value" style="font-size:16px;" id="about-env-mode">-</div></div>
-      <div class="card"><div class="label">Python</div><div class="value" style="font-size:16px;" id="about-env-python">-</div></div>
-      <div class="card"><div class="label">操作系统</div><div class="value" style="font-size:16px;" id="about-env-os">-</div></div>
-      <div class="card"><div class="label">已运行时长</div><div class="value" style="font-size:16px;" id="about-env-uptime">-</div></div>
+      <div class="card"><div class="label">运行方式</div><div class="value value-sm" id="about-env-mode">-</div></div>
+      <div class="card"><div class="label">Python</div><div class="value value-sm" id="about-env-python">-</div></div>
+      <div class="card"><div class="label">操作系统</div><div class="value value-sm" id="about-env-os">-</div></div>
+      <div class="card"><div class="label">已运行时长</div><div class="value value-sm" id="about-env-uptime">-</div></div>
     </div>
 
     <div class="label" style="margin-bottom:8px;">数据概览</div>
     <div class="grid">
-      <div class="card"><div class="label">索引照片</div><div class="value" style="font-size:16px;" id="about-stat-index">-</div></div>
-      <div class="card"><div class="label">已评分</div><div class="value" style="font-size:16px;color:var(--green);" id="about-stat-done">-</div></div>
-      <div class="card"><div class="label">待处理</div><div class="value" style="font-size:16px;color:var(--yellow);" id="about-stat-pending">-</div></div>
-      <div class="card"><div class="label">失败</div><div class="value" style="font-size:16px;color:var(--red);" id="about-stat-error">-</div></div>
+      <div class="card"><div class="label">索引照片</div><div class="value value-sm" id="about-stat-index">-</div></div>
+      <div class="card"><div class="label">已评分</div><div class="value value-sm" id="about-stat-done">-</div></div>
+      <div class="card"><div class="label">待处理</div><div class="value value-sm" id="about-stat-pending">-</div></div>
+      <div class="card"><div class="label">失败</div><div class="value value-sm" id="about-stat-error">-</div></div>
     </div>
   </div>
 

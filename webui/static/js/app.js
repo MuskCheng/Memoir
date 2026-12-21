@@ -541,10 +541,17 @@ var logLinesCache = [];
 var logLoaded = false;
 
 function logLevelOf(line) {
-  if (/ERROR|FATAL|错误|失败|❌|Traceback|Exception/i.test(line)) return 'error';
-  if (/WARN|警告|⚠/i.test(line)) return 'warn';
-  if (/DEBUG/i.test(line)) return 'debug';
+  if (/\[(ERROR|FATAL|CRITICAL)\]|\b(ERROR|FATAL|CRITICAL)\b|错误|失败|❌|Traceback|Exception/i.test(line)) return 'error';
+  if (/\[(WARN|WARNING)\]|\bWARN(ING)?\b|警告|⚠/i.test(line)) return 'warn';
+  if (/\[DEBUG\]|\bDEBUG\b/i.test(line)) return 'debug';
   return 'info';
+}
+
+function logTagOf(line, level) {
+  if (level === 'error') return 'ERROR';
+  if (level === 'warn') return 'WARN';
+  if (level === 'debug') return 'DEBUG';
+  return '';
 }
 
 function getFilteredLogLines() {
@@ -575,9 +582,20 @@ function renderLogLines() {
 
   var frag = document.createDocumentFragment();
   lines.forEach(function (line) {
+    var level = logLevelOf(line);
+    var tag = logTagOf(line, level);
     var row = document.createElement('div');
-    row.className = 'log-line lv-' + logLevelOf(line);
-    row.textContent = line;
+    row.className = 'log-line lv-' + level;
+    if (tag) {
+      var tagEl = document.createElement('span');
+      tagEl.className = 'log-tag';
+      tagEl.textContent = tag;
+      row.appendChild(tagEl);
+    }
+    var textEl = document.createElement('span');
+    textEl.className = 'log-text';
+    textEl.textContent = line;
+    row.appendChild(textEl);
     frag.appendChild(row);
   });
   container.appendChild(frag);
@@ -1703,7 +1721,8 @@ function loadHealth() {
               ? '<div class="health-missing">缺少: ' + escapeHtml(info.missing.join(', ')) + '</div>'
               : '') +
           '</div>' +
-          '<span class="status-dot ' + (ok ? 'ok' : '') + '"></span>' +
+          '<span class="badge health-state ' + (ok ? 'ok' : 'fail') + '">' +
+            (ok ? '正常' : '异常') + '</span>' +
         '</div>';
       }).join('');
     })
@@ -1731,6 +1750,8 @@ var availableActions = [];
 
 function renderTaskList(tasks) {
   var container = document.getElementById('task-list-container');
+
+  container.classList.toggle('task-list-filled', tasks.length > 0);
 
   if (tasks.length === 0) {
     container.innerHTML = '<div class="task-empty">暂无定时任务，点击右上角「新建任务」创建</div>';
@@ -1780,6 +1801,7 @@ function loadTasks(showSpinner) {
   if (showSpinner === undefined) showSpinner = true;
   var container = document.getElementById('task-list-container');
   if (showSpinner) {
+    container.classList.remove('task-list-filled');
     container.innerHTML = '<div class="task-empty"><div class="loading" style="padding:0;">' +
       '<div class="spinner"></div>加载任务中...</div></div>';
   }
