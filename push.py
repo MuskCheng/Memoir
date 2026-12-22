@@ -26,6 +26,10 @@ from PIL import Image, ImageDraw, ImageFont
 
 from orientation import exif_transpose
 from filter import get_content_filter_config, is_low_value_photo
+try:
+    import smart_crop
+except Exception:  # 缺少 OpenCV 等依赖时由 process_image 静默回退居中裁切
+    smart_crop = None
 
 # ─── Windows UTF-8 强制输出 ───────────────────────────────────────
 if sys.platform == "win32":
@@ -196,6 +200,13 @@ def load_score_db():
             rel_path = _to_relative(row["file_path"], PHOTO_DIR)
             pre_class = _col("vlm_class", "")
             final_class = _col("vlm_final_class", "")
+            raw_subject_pos = _col("vlm_subject_pos", "")
+            parsed_subject_pos = None
+            if raw_subject_pos and smart_crop is not None:
+                try:
+                    parsed_subject_pos = smart_crop.parse_subject_pos(raw_subject_pos)
+                except Exception:
+                    parsed_subject_pos = None
             entry = {
                 "score": row["vlm_score"],
                 "scene": row["vlm_scene"],
@@ -204,6 +215,7 @@ def load_score_db():
                 "subject": _col("vlm_subject", ""),
                 "shot": _col("vlm_shot", ""),
                 "memory": _col("vlm_memory", ""),
+                "vlm_subject_pos": parsed_subject_pos,
                 "prescan_done": _col("prescan_done", 0),
                 "prescan_category": _col("prescan_category", ""),
                 "pre_class": pre_class,
@@ -583,65 +595,139 @@ def record_push_history(rel_path, shoot_date="", device_name="", success=True,
         log.warning(f"记录推送历史失败（不影响推送流程）: {e}")
 
 # ─── 图片处理 ────────────────────────────────────────────────────
-def add_watermark(img, shoot_date):
-    """添加水印（右下角黑色小铭牌，白字显示日期）"""
+def _watermark_metrics(img, shoot_date):
+    """解析日期/字体并返回 (文本, 字体, 宽, 高)；无法生成时返回 None。"""
+    year, month, day = None, None, None
+    if shoot_date and len(shoot_date) >= 10:
+        try:
+            dt = datetime.strptime(shoot_date, "%Y-%m-%d")
+            year, month, day = dt.year, dt.month, dt.day
+        except ValueError:
+            pass
+    if not year:
+        return None
+    watermark_text = WATERMARK_TEXT_FORMAT.format(year=year, month=month, day=day)
+    try:
+        font = ImageFont.truetype(FONT_FILE, WATERMARK_FONT_SIZE)
+    except Exception:
+        font = ImageFont.load_default()
+    draw = ImageDraw.Draw(img)
+    bbox = draw.textbbox((0, 0), watermark_text, font=font)
+    text_width = bbox[2] - bbox[0]
+    text_height = bbox[3] - bbox[1]
+    return watermark_text, font, text_width, text_height
+
+
+def add_watermark(img, shoot_date, position="br", cfg=None, faces_out=None):
+    """添加水印（默认右下角黑色小铭牌，白字显示日期）。
+
+    position: "br"(默认) / "bl" / "tr" / "tl" 或 bottom_right 等别名。
+    faces_out: 映射到输出坐标系的人脸框；提供且默认右下角与脸框重叠时，
+               依次尝试左下角、右上角，仍冲突则选重叠面积最小的角。
+    """
     if not WATERMARK_ENABLED:
         return img
-    
+
     try:
-        # 解析日期
-        year, month, day = None, None, None
-        if shoot_date and len(shoot_date) >= 10:
-            try:
-                dt = datetime.strptime(shoot_date, "%Y-%m-%d")
-                year, month, day = dt.year, dt.month, dt.day
-            except ValueError:
-                pass
-        
-        if not year:
+        metrics = _watermark_metrics(img, shoot_date)
+        if not metrics:
             return img
-        
-        # 生成水印文字
-        watermark_text = WATERMARK_TEXT_FORMAT.format(year=year, month=month, day=day)
-        
-        # 加载字体
-        try:
-            font = ImageFont.truetype(FONT_FILE, WATERMARK_FONT_SIZE)
-        except Exception:
-            font = ImageFont.load_default()
-        
-        # 创建绘图对象
+        watermark_text, font, text_width, text_height = metrics
+
+        pos = str(position or "br").strip().lower()
+        if smart_crop is not None:
+            pos = smart_crop.normalize_watermark_position(pos)
+            if faces_out and pos == "br":
+                try:
+                    pos = smart_crop.choose_watermark_position(
+                        img.width, img.height, faces_out,
+                        text_width, text_height, cfg=cfg or CFG)
+                except Exception as e:
+                    log.debug(f"水印避让计算失败，保留右下角: {e}")
+                    pos = "br"
+        elif pos not in ("br", "bl", "tr", "tl"):
+            pos = "br"
+
         draw = ImageDraw.Draw(img)
-        
-        # 计算文字大小
-        bbox = draw.textbbox((0, 0), watermark_text, font=font)
-        text_width = bbox[2] - bbox[0]
-        text_height = bbox[3] - bbox[1]
-        
-        # 计算位置（右下角，留 10px 边距）
         margin = 10
-        x = img.width - text_width - margin
-        y = img.height - text_height - margin
-        
-        # 绘制黑色背景
         padding = 4
+        if pos == "bl":
+            x = margin
+            y = img.height - text_height - margin
+        elif pos == "tr":
+            x = img.width - text_width - margin
+            y = margin
+        elif pos == "tl":
+            x = margin
+            y = margin
+        else:
+            x = img.width - text_width - margin
+            y = img.height - text_height - margin
+
         draw.rectangle(
             [x - padding, y - padding, x + text_width + padding, y + text_height + padding],
             fill=(0, 0, 0)
         )
-        
-        # 绘制白色文字
         draw.text((x, y), watermark_text, font=font, fill=(255, 255, 255))
-        
         return img
     except Exception as e:
         log.warning(f"添加水印失败: {e}")
         return img
 
+
+def load_vlm_subject_pos(img_path):
+    """从评分库读取指定照片的 VLM 主体位置（归一化 {x, y}），没有/失败返回 None。"""
+    if smart_crop is None:
+        return None
+    try:
+        if not isinstance(SCORE_DB, (str, os.PathLike)) or not os.path.exists(SCORE_DB):
+            return None
+        conn = sqlite3.connect(SCORE_DB)
+        try:
+            rows = conn.execute(
+                "SELECT file_path, file_name, vlm_subject_pos FROM photo_scores "
+                "WHERE vlm_subject_pos IS NOT NULL AND vlm_subject_pos != ''"
+            ).fetchall()
+        finally:
+            conn.close()
+        target_rel = _normalize_path(_to_relative(img_path, PHOTO_DIR))
+        target_name = os.path.basename(str(img_path))
+        for file_path, file_name, raw_pos in rows:
+            rel = _normalize_path(_to_relative(file_path or "", PHOTO_DIR))
+            if rel == target_rel or (file_name and file_name == target_name):
+                parsed = smart_crop.parse_subject_pos(raw_pos)
+                if parsed:
+                    return parsed
+    except Exception as e:
+        log.debug(f"读取 VLM 主体位置失败: {e}")
+    return None
+
 MAX_IMAGE_SIZE = 50 * 1024 * 1024
 
+def _smart_crop_flag(cfg):
+    """读取 image_processing.smart_crop（默认开启，字符串布尔也兼容）。"""
+    raw = (cfg.get("image_processing", {}) or {}).get(
+        "smart_crop", DEFAULT_CONFIG.get("image_processing", {}).get("smart_crop", True))
+    if isinstance(raw, str):
+        return raw.strip().lower() not in ("0", "false", "no", "off", "")
+    return bool(raw)
+
+
+def _center_crop_box(img_w, img_h, out_w, out_h):
+    """原居中裁切逻辑（智能裁切关闭或异常时的回退）。"""
+    target_ratio = float(out_w) / float(out_h)
+    img_ratio = float(img_w) / float(img_h)
+    if img_ratio > target_ratio:
+        new_w = int(img_h * target_ratio)
+        return (img_w - new_w) // 2, 0, new_w, img_h
+    if img_ratio < target_ratio:
+        new_h = int(img_w / target_ratio)
+        return 0, (img_h - new_h) // 2, img_w, new_h
+    return 0, 0, img_w, img_h
+
+
 def process_image(img_path, output_path, shoot_date, cfg=None):
-    """处理图片：方向修正 + 居中裁切适配屏幕比例 + 缩放 + 添加水印"""
+    """处理图片：方向修正 + 智能裁切（保人脸/主体，异常回退居中）+ 缩放 + 水印"""
     if cfg is None:
         cfg = CFG
     try:
@@ -652,7 +738,7 @@ def process_image(img_path, output_path, shoot_date, cfg=None):
         img = Image.open(img_path)
 
         # 方向检查：竖拍/倒置的照片先按 EXIF Orientation 旋转到正确方向，
-        # 否则下面的居中裁切会按错误的长宽比裁掉主体
+        # 否则下面的裁切会按错误的长宽比裁掉主体
         auto_rotate = cfg.get("image_processing", {}).get("exif_auto_rotate", EXIF_AUTO_ROTATE)
         img, _, _ = exif_transpose(
             img, enabled=auto_rotate, logger=log,
@@ -664,36 +750,66 @@ def process_image(img_path, output_path, shoot_date, cfg=None):
             img = img.convert("RGB")
 
         # 从配置读取 EPD 输出分辨率
-        img_proc = cfg.get("image_processing", {})
+        img_proc = cfg.get("image_processing", {}) or {}
         out_w = img_proc.get("output_width", 400)
         out_h = img_proc.get("output_height", 300)
 
-        # 居中裁切：先按目标比例裁切，再缩放到目标尺寸
         img_w, img_h = img.size
-        target_ratio = out_w / out_h
-        img_ratio = img_w / img_h
+        faces = []
+        plan = None
+        if _smart_crop_flag(cfg) and smart_crop is not None:
+            try:
+                faces = smart_crop.detect_faces(img, cfg=img_proc)
+                vlm_pos = load_vlm_subject_pos(img_path)
+                plan = smart_crop.compute_crop_plan(
+                    img_w, img_h, out_w, out_h,
+                    faces=faces, vlm_subject_pos=vlm_pos, cfg=img_proc)
+            except Exception as e:
+                log.warning(f"智能裁切失败，回退居中裁切 {os.path.basename(img_path)}: {e}")
+                plan = None
 
-        if img_ratio > target_ratio:
-            # 原图更宽，裁切左右两侧
-            new_w = int(img_h * target_ratio)
-            left = (img_w - new_w) // 2
-            img = img.crop((left, 0, left + new_w, img_h))
-        elif img_ratio < target_ratio:
-            # 原图更高（竖图），裁切上下两侧
-            new_h = int(img_w / target_ratio)
-            top = (img_h - new_h) // 2
-            img = img.crop((0, top, img_w, top + new_h))
+        if plan is not None:
+            left = int(plan["left"])
+            top = int(plan["top"])
+            new_w = int(plan["width"])
+            new_h = int(plan["height"])
+            crop_source = plan.get("source", "center")
+        else:
+            left, top, new_w, new_h = _center_crop_box(img_w, img_h, out_w, out_h)
+            crop_source = "center"
+
+        img = img.crop((left, top, left + new_w, top + new_h))
 
         # 缩放到目标尺寸
         img = img.resize((out_w, out_h), Image.LANCZOS)
 
+        # 水印避让人脸：默认右下，冲突时移动；无人脸/未开启时保持右下
+        wm_pos = "br"
+        if smart_crop is not None and faces:
+            try:
+                metrics = _watermark_metrics(img, shoot_date)
+                if metrics:
+                    _, _, tw, th = metrics
+                    faces_out = smart_crop.map_faces_to_output(
+                        faces, (left, top, new_w, new_h), out_w, out_h)
+                    wm_pos = smart_crop.choose_watermark_position(
+                        out_w, out_h, faces_out, tw, th, cfg=img_proc)
+            except Exception as e:
+                log.debug(f"水印避让计算失败，保留右下角: {e}")
+                wm_pos = "br"
+
         # 添加水印
-        img = add_watermark(img, shoot_date)
+        img = add_watermark(img, shoot_date, position=wm_pos)
 
         # 保存（使用配置的 JPEG 质量）
         jpeg_q = img_proc.get("jpeg_quality", 80)
         img.save(output_path, "JPEG", quality=jpeg_q)
 
+        if smart_crop is not None:
+            log.info(
+                f"裁切[{crop_source}] 源图 {img_w}x{img_h} 裁切框 ({left},{top},{new_w},{new_h}) "
+                f"人脸 {len(faces)} 个 水印 {wm_pos}: {os.path.basename(img_path)}"
+            )
         log.info(f"图片处理完成: {output_path}")
         return True
     except Exception as e:

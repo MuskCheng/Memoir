@@ -335,8 +335,13 @@ def test_webui_static_ui_contract():
     modal_slice = modal_slice[:1800]
     for phrase in ("当前模型", "全库", "耗时", "并发", "推送历史", "重新扫描"):
         assert phrase in modal_slice, phrase
-    # 面板快捷卡仍是 ghost，弹窗内确认按钮为 primary
-    assert '<button class="btn btn-ghost" onclick="openRescanConfirm()">一键重新扫描</button>' in index_html
+    # v1.5.9：面板快捷区不再放「一键重新扫描」（防误操作），仅保留操作页入口
+    quick_slice = index_html[index_html.index('class="quick-actions"'):index_html.index('id="today-push-card"')]
+    assert "openRescanConfirm()" not in quick_slice
+    assert "一键重新扫描" not in quick_slice
+    actions_slice = index_html[index_html.index('id="page-actions"'):index_html.index('id="page-about"')]
+    assert 'onclick="openRescanConfirm()"' in actions_slice
+    assert "一键重新扫描" in actions_slice
     assert 'onclick="openRescanConfirm()">全库重评</button>' not in index_html
     # 只保留一个主按钮在确认弹窗内，其余为 ghost
     assert 'class="btn btn-ghost" onclick="closeRescanModal()"' in index_html

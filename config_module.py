@@ -153,6 +153,8 @@ CREATE TABLE IF NOT EXISTS photo_scores (
     vlm_lighting REAL,
     vlm_model TEXT,
     vlm_severe INTEGER DEFAULT 0,
+    -- v1.5.9 智能裁切：VLM 主体位置（JSON，归一化 x/y 0-1）
+    vlm_subject_pos TEXT,
     rescan_run_id TEXT,
     rescan_at TEXT,
 
@@ -203,6 +205,8 @@ EXTRA_SCORE_COLUMNS = (
     ("vlm_severe", "INTEGER DEFAULT 0"),
     ("rescan_run_id", "TEXT"),         # 全库重评断点标记
     ("rescan_at", "TEXT"),
+    # v1.5.9 智能裁切：VLM 主体位置（JSON {"x":0..1,"y":0..1}）
+    ("vlm_subject_pos", "TEXT"),
 )
 
 # ─── 场景 / 分类枚举与归一化（score.py / push.py / WebUI 共用）───────
@@ -424,6 +428,17 @@ DEFAULT_CONFIG = {
         "watermark_text_format": "{year}年{month}月{day}日",
         # 选片推送前按 EXIF Orientation 旋转到正确方向（竖拍照片必须）
         "exif_auto_rotate": True,
+        # v1.5.9 智能裁切：人脸/主体锚点优先，关闭时回退原居中裁切
+        "smart_crop": True,
+        "smart_crop_face_model": "models/face_detection_yunet_2023mar.onnx",
+        "smart_crop_detect_max_side": 512,
+        "smart_crop_min_face_score": 0.6,
+        "smart_crop_headroom_ratio": 0.5,
+        "smart_crop_headroom_min_ratio": 0.10,
+        "smart_crop_face_margin": 0.18,
+        "smart_crop_vertical_bias": 0.25,
+        "smart_crop_vlm_strength": 0.5,
+        "smart_crop_watermark_avoid": True,
     },
     "filter_rules": {
         "enabled": True,
@@ -938,6 +953,16 @@ def _apply_migrations(cfg):
     ollama_cfg = cfg.setdefault("ollama", {})
     if ollama_cfg.get("temperature") == 0.7:
         ollama_cfg["temperature"] = DEFAULT_CONFIG.get("ollama", {}).get("temperature", 0.15)
+
+    # v1.5.9：智能裁切参数补齐（保留用户已有配置，不覆盖；幂等）
+    _default_ip = DEFAULT_CONFIG.get("image_processing", {})
+    ip_cfg = cfg.get("image_processing")
+    if not isinstance(ip_cfg, dict):
+        ip_cfg = {}
+        cfg["image_processing"] = ip_cfg
+    for key, value in _default_ip.items():
+        if key not in ip_cfg:
+            ip_cfg[key] = copy.deepcopy(value)
 
     # 视频忽略扩展名列表（老配置缺少时补齐）
     if not isinstance(cfg.get("video_extensions"), list) or not cfg.get("video_extensions"):

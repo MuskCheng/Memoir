@@ -31,6 +31,7 @@ from datetime import datetime
 from PIL import Image, ExifTags
 
 from orientation import exif_transpose
+from smart_crop import parse_subject_pos
 
 # ─── Windows UTF-8 强制输出 ───────────────────────────────────────
 if sys.platform == "win32":
@@ -250,7 +251,7 @@ class ScoreDB:
             "vlm_subject = NULL, vlm_shot = NULL, vlm_memory = NULL, "
             "vlm_emotion = NULL, vlm_content = NULL, vlm_composition = NULL, "
             "vlm_lighting = NULL, vlm_model = NULL, vlm_severe = 0, "
-            "scored_at = NULL"
+            "vlm_subject_pos = NULL, scored_at = NULL"
         )
 
     def mark_prescan_failed(self, file_hash, rule_result):
@@ -298,6 +299,12 @@ class ScoreDB:
         final_cls = vlm_result.get("final_classification") or vlm_result.get("classification")
         if final_cls:
             final_cls = normalize_classification(final_cls)
+        subject_pos = vlm_result.get("subject_pos")
+        if subject_pos is None:
+            subject_pos = vlm_result.get("vlm_subject_pos")
+        subject_pos = parse_subject_pos(subject_pos)
+        subject_pos_json = (json.dumps(subject_pos, ensure_ascii=False)
+                            if subject_pos else None)
         self.conn.execute(
             """UPDATE photo_scores SET
                 vlm_done = 1, vlm_score = ?, vlm_desc = ?, vlm_tags = ?,
@@ -305,7 +312,8 @@ class ScoreDB:
                 vlm_subject = ?, vlm_shot = ?, vlm_memory = ?,
                 vlm_emotion = ?, vlm_content = ?, vlm_composition = ?,
                 vlm_lighting = ?, vlm_final_class = ?, vlm_model = ?,
-                vlm_severe = ?, pipeline_status = 'deep_done', vlm_error = NULL,
+                vlm_severe = ?, vlm_subject_pos = ?,
+                pipeline_status = 'deep_done', vlm_error = NULL,
                 vlm_raw = ?, scored_at = ?
                WHERE file_hash = ?""",
             (
@@ -325,6 +333,7 @@ class ScoreDB:
                 final_cls,
                 model or "",
                 1 if vlm_result.get("severe_issue") else 0,
+                subject_pos_json,
                 json.dumps(vlm_result, ensure_ascii=False),
                 now,
                 file_hash
@@ -607,7 +616,8 @@ DEEP_PROMPT = """请严格分析这张照片，按四个维度分别打分并输
   "issues": "不足或问题（若无则填「无」；模糊/过曝/遮挡/无主体等严重问题请明确写出）",
   "subject": "画面主体类型，只能是：人物/宠物/风景/建筑/物品/美食/文档/屏幕/其他",
   "shot": "景别，只能是：全景/中景/特写",
-  "memory": "日常回忆价值，只能是：高/中/低（截图、文档、无意义局部特写、空场景算低）"
+  "memory": "日常回忆价值，只能是：高/中/低（截图、文档、无意义局部特写、空场景算低）",
+  "subject_pos": {"x": 0.0~1.0（主体中心横向位置，0=最左，0.5=居中，1=最右）, "y": 0.0~1.0（主体中心纵向位置，0=最上，0.5=居中，1=最下）}
 }
 要求严格评分，普通照片4~6分，好照片7~8分，精品9~10分，不要全给高分。"""
 
@@ -825,6 +835,13 @@ def normalize_deep_result(raw_result, prior_class=None):
     else:
         final_cls = deep_cls or ("other" if deep_cls is None and prior == "other" else "uncertain")
     result["final_classification"] = final_cls
+    # v1.5.9：解析 VLM 主体位置（归一化 x/y）；失败/缺失时忽略，不影响评分与分类
+    subject_pos = parse_subject_pos(
+        result.get("subject_pos")
+        if result.get("subject_pos") is not None
+        else result.get("vlm_subject_pos"))
+    result["subject_pos"] = subject_pos
+    result["vlm_subject_pos"] = subject_pos
     return result
 
 def parse_json_response(raw):
