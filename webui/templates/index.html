@@ -164,6 +164,14 @@
           <button class="btn btn-primary" onclick="runPushWithDevice('push-device-select-dash', this)">立即推送</button>
         </div>
       </div>
+      <div class="quick-card">
+        <div class="quick-icon"><svg class="ic ic-lg"><use href="#i-rotate"/></svg></div>
+        <div class="quick-info">
+          <h4>一键重新扫描</h4>
+          <p>全库重评：重新扫描照片目录并同步索引，用当前模型重新执行预检 / 分类 / 深度评分</p>
+        </div>
+        <button class="btn btn-ghost" onclick="openRescanConfirm()">一键重新扫描</button>
+      </div>
     </div>
 
     <section class="card today-push" id="today-push-card">
@@ -186,6 +194,12 @@
       <div class="card"><div class="label">已评分</div><div class="value" id="stat-done">-</div><div class="sub" id="stat-done-pct"></div></div>
       <div class="card"><div class="label">待处理</div><div class="value" id="stat-pending">-</div></div>
       <div class="card"><div class="label">失败</div><div class="value" id="stat-error">-</div></div>
+    </div>
+
+    <div class="grid" id="stage-stats-grid">
+      <div class="card"><div class="label">预检 通过 / 排除</div><div class="value value-sm" id="stage-prescan">- / -</div></div>
+      <div class="card"><div class="label">分类 风景 / 人像 / 其他 / 不确定</div><div class="value value-sm" id="stage-class">- / - / - / -</div></div>
+      <div class="card"><div class="label">深度评分 完成 / 失败 / 待处理</div><div class="value value-sm" id="stage-deep">- / - / -</div></div>
     </div>
 
     <div class="grid two-col">
@@ -241,6 +255,20 @@
         <div class="progress-stat"><div class="num" id="p-remaining">-</div><div class="lbl">剩余(分钟)</div></div>
         <div class="progress-stat"><div class="num" id="p-success" style="color:var(--green);">0</div><div class="lbl">成功</div></div>
         <div class="progress-stat"><div class="num" id="p-errors" style="color:var(--red);">0</div><div class="lbl">失败</div></div>
+      </div>
+      <div class="progress-stages" id="progress-stages" style="display:none;">
+        <div class="progress-stage-chip">
+          <span class="lbl">预检</span>
+          <span id="ps-prescan">通过 0 / 排除 0</span>
+        </div>
+        <div class="progress-stage-chip">
+          <span class="lbl">分类</span>
+          <span id="ps-classify">风景 0 / 人像 0 / 其他 0 / 不确定 0</span>
+        </div>
+        <div class="progress-stage-chip">
+          <span class="lbl">深度评分</span>
+          <span id="ps-deep">完成 0 / 失败 0</span>
+        </div>
       </div>
       <div class="progress-current">当前照片：<span id="p-last-photo">-</span></div>
       <div class="progress-log" id="progress-log"></div>
@@ -647,6 +675,13 @@
       </div>
       <div class="action-card">
         <div class="info">
+          <h4><svg class="ic"><use href="#i-rotate"/></svg> 一键重新扫描（全库重评）</h4>
+          <p>同步照片索引，用当前模型重新扫描全库并执行预检、分类与深度评分（支持断点续跑）</p>
+        </div>
+        <button class="btn btn-ghost btn-sm" onclick="openRescanConfirm()">执行</button>
+      </div>
+      <div class="action-card">
+        <div class="info">
           <h4><svg class="ic"><use href="#i-database"/></svg> 建立索引</h4>
           <p>扫描照片目录，生成索引文件</p>
         </div>
@@ -905,6 +940,20 @@
       <button class="btn btn-primary" onclick="saveTask()">
         <svg class="ic"><use href="#i-save"/></svg> 保存
       </button>
+    </div>
+  </div>
+</div>
+
+<!-- ===== 一键重新扫描（全库重评）二次确认弹窗 ===== -->
+<div class="modal-overlay" id="rescan-modal">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="rescan-modal-title">
+    <h3 id="rescan-modal-title"><svg class="ic"><use href="#i-rotate"/></svg> 确认一键重新扫描？</h3>
+    <p>将使用当前模型 <strong id="rescan-model-label">当前配置模型</strong> 重新扫描照片目录并同步索引，对全库<strong>所有照片</strong>重新执行：规则预检 → AI 分类 → 深度评分。</p>
+    <p>重新扫描时，此前已评分、已推送、甚至已被判定为「其他」或预检排除的照片都会重新识别；旧结果会在新结果产生时被覆盖，任务中断时仍保留原有可用结果。</p>
+    <p class="hint">一键重新扫描（全库重评）耗时较长，执行期间不可并发执行其他评分、推送或定时任务。可随时点击「停止」，下次执行会从断点继续；重新扫描不会触发推送，也不会修改推送历史与已推送记录。</p>
+    <div class="btn-bar">
+      <button class="btn btn-ghost" onclick="closeRescanModal()">取消</button>
+      <button class="btn btn-primary" id="rescan-confirm-btn" onclick="confirmRescan()">确认重新扫描</button>
     </div>
   </div>
 </div>

@@ -55,6 +55,10 @@ def convert_host_path(file_path):
     import re
     m = re.match(r'^([A-Za-z]):[/\\](.+)$', file_path)
     if m:
+        # 本地 Windows 运行且原路径可直接访问时保留绝对路径；
+        # 只有跨环境（如 Docker/Linux 读取 Windows 生成的索引）才映射到 /photos
+        if os.path.exists(file_path) or os.path.exists(file_path.replace('\\', '/')):
+            return file_path
         relative_path = m.group(2).replace('\\', '/')
         container_photo_dir = os.environ.get("PHOTO_DIR", "/photos")
         return f"{container_photo_dir}/{relative_path}"
@@ -134,7 +138,38 @@ CREATE TABLE IF NOT EXISTS photo_scores (
     vlm_shot TEXT,
     vlm_memory TEXT,
 
+    -- v1.5.8 三阶段流水线：预检 → 轻量分类 → 深度评分
+    prescan_done INTEGER DEFAULT 0,
+    prescan_category TEXT,
+    pipeline_status TEXT,
+    vlm_class TEXT,
+    vlm_class_reason TEXT,
+    vlm_final_class TEXT,
+    vlm_class_model TEXT,
+    vlm_class_at TEXT,
+    vlm_emotion REAL,
+    vlm_content REAL,
+    vlm_composition REAL,
+    vlm_lighting REAL,
+    vlm_model TEXT,
+    vlm_severe INTEGER DEFAULT 0,
+    rescan_run_id TEXT,
+    rescan_at TEXT,
+
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS rescan_state (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    run_id TEXT,
+    model TEXT,
+    status TEXT,
+    started_at TEXT,
+    updated_at TEXT,
+    total INTEGER DEFAULT 0,
+    processed INTEGER DEFAULT 0,
+    failed INTEGER DEFAULT 0,
+    counters TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_file_hash ON photo_scores(file_hash);
@@ -151,7 +186,164 @@ EXTRA_SCORE_COLUMNS = (
     ("vlm_subject", "TEXT"),   # AI 判定主体：人物/宠物/风景/建筑/物品/美食/文档/屏幕/其他
     ("vlm_shot", "TEXT"),      # AI 判定景别：全景/中景/特写
     ("vlm_memory", "TEXT"),    # AI 判定回忆价值：高/中/低
+    # v1.5.8 三阶段流水线
+    ("prescan_done", "INTEGER DEFAULT 0"),
+    ("prescan_category", "TEXT"),
+    ("pipeline_status", "TEXT"),
+    ("vlm_class", "TEXT"),             # landscape/portrait/other/uncertain
+    ("vlm_class_reason", "TEXT"),
+    ("vlm_final_class", "TEXT"),       # 深度评分后的最终分类
+    ("vlm_class_model", "TEXT"),       # 分类所用模型
+    ("vlm_class_at", "TEXT"),          # 分类时间
+    ("vlm_emotion", "REAL"),           # 情绪价值 0-10
+    ("vlm_content", "REAL"),           # 内容 0-10
+    ("vlm_composition", "REAL"),       # 构图 0-10
+    ("vlm_lighting", "REAL"),          # 光影 0-10
+    ("vlm_model", "TEXT"),             # 深度评分所用模型
+    ("vlm_severe", "INTEGER DEFAULT 0"),
+    ("rescan_run_id", "TEXT"),         # 全库重评断点标记
+    ("rescan_at", "TEXT"),
 )
+
+# ─── 场景 / 分类枚举与归一化（score.py / push.py / WebUI 共用）───────
+SCENE_ENUM = ("landscape", "portrait", "food", "pet",
+              "architecture", "night", "document", "other")
+CLASSIFICATION_ENUM = ("landscape", "portrait", "other", "uncertain")
+
+_SCENE_ALIASES = {
+    "landscape": "landscape", "风景": "landscape", "风光": "landscape",
+    "自然": "landscape", "scenery": "landscape",
+    "portrait": "portrait", "人像": "portrait", "人物": "portrait",
+    "people": "portrait", "人": "portrait",
+    "food": "food", "美食": "food", "食物": "food", "餐饮": "food",
+    "pet": "pet", "宠物": "pet", "动物": "pet", "猫": "pet", "狗": "pet",
+    "architecture": "architecture", "建筑": "architecture", "城市": "architecture",
+    "night": "night", "夜景": "night", "夜晚": "night", "夜间": "night",
+    "document": "document", "文档": "document", "资料": "document",
+    "屏幕": "document", "other": "other", "其他": "other", "其它": "other",
+}
+
+_CLASS_ALIASES = {
+    "landscape": "landscape", "风景": "landscape", "风光": "landscape",
+    "自然": "landscape", "scenery": "landscape",
+    "portrait": "portrait", "人像": "portrait", "人物": "portrait",
+    "people": "portrait", "subject": "portrait",
+    "other": "other", "其他": "other", "其它": "other",
+    "物品": "other", "美食": "other", "宠物": "other", "建筑": "other",
+    "不确定": "uncertain", "uncertain": "uncertain", "unknown": "uncertain",
+    "无法判断": "uncertain", "待定": "uncertain", "maybe": "uncertain",
+}
+
+SCENE_ZH_NAMES = {
+    "landscape": "风景", "portrait": "人物", "food": "美食", "pet": "宠物",
+    "architecture": "建筑", "night": "夜景", "document": "文档", "other": "其他",
+}
+SCENE_EN_BY_ZH = {
+    "风景": "landscape", "风光": "landscape",
+    "人物": "portrait", "人像": "portrait",
+    "美食": "food", "食物": "food",
+    "宠物": "pet", "动物": "pet",
+    "建筑": "architecture",
+    "夜景": "night", "夜晚": "night", "夜间": "night",
+    "文档": "document", "资料": "document", "屏幕": "document",
+    "其他": "other", "其它": "other",
+}
+
+
+def normalize_scene(value, default="other"):
+    """归一化场景为英文枚举（兼容旧中文值）。"""
+    if value is None:
+        return default
+    text = str(value).strip()
+    if not text:
+        return default
+    low = text.lower()
+    if low in _SCENE_ALIASES:
+        return _SCENE_ALIASES[low]
+    if text in _SCENE_ALIASES:
+        return _SCENE_ALIASES[text]
+    for key, enum_val in _SCENE_ALIASES.items():
+        if key in text or (len(key) > 2 and key in low):
+            return enum_val
+    return default
+
+
+def normalize_classification(value, default="uncertain"):
+    """归一化三阶段分类结果为 landscape/portrait/other/uncertain。"""
+    if value is None:
+        return default
+    text = str(value).strip()
+    if not text:
+        return default
+    low = text.lower()
+    if low in _CLASS_ALIASES:
+        return _CLASS_ALIASES[low]
+    if text in _CLASS_ALIASES:
+        return _CLASS_ALIASES[text]
+    for key, enum_val in _CLASS_ALIASES.items():
+        if key in text or (len(key) > 2 and key in low):
+            return enum_val
+    return default
+
+
+# ─── 视频扩展名（完全忽略，不进入扫描/评分/统计）─────────────────
+DEFAULT_VIDEO_EXTENSIONS = [
+    ".mp4", ".mov", ".avi", ".mkv", ".webm", ".m4v", ".3gp", ".flv",
+    ".wmv", ".mts", ".ts", ".m2ts", ".mpg", ".mpeg", ".asf", ".rm",
+    ".rmvb", ".vob", ".ogv", ".f4v",
+]
+
+
+def get_video_extensions():
+    """读取视频扩展名集合（始终包含内置已知视频格式）"""
+    exts = {e.lower() if str(e).startswith(".") else "." + str(e).lower()
+            for e in DEFAULT_VIDEO_EXTENSIONS}
+    try:
+        cfg = load_config(auto_create=False)
+        for e in cfg.get("video_extensions", []) or []:
+            if e:
+                s = str(e).lower()
+                exts.add(s if s.startswith(".") else "." + s)
+    except Exception:
+        pass
+    return exts
+
+
+def get_image_extensions():
+    """仅配置的图片扩展名，且强制剔除视频扩展名。"""
+    try:
+        cfg = load_config(auto_create=False)
+        raw = cfg.get("photo_extensions") or DEFAULT_CONFIG.get("photo_extensions")
+    except Exception:
+        raw = DEFAULT_CONFIG.get("photo_extensions")
+    video = get_video_extensions()
+    out = set()
+    for e in raw or []:
+        if not e:
+            continue
+        s = str(e).lower()
+        if not s.startswith("."):
+            s = "." + s
+        if s not in video:
+            out.add(s)
+    return out
+
+
+def is_video_file(path):
+    """按扩展名判断是否为视频文件。"""
+    ext = os.path.splitext(str(path or ""))[1].lower()
+    return ext in get_video_extensions()
+
+
+def is_supported_image_file(path, extensions=None):
+    """是否属于配置允许的图片文件（视频一律返回 False）。"""
+    ext = os.path.splitext(str(path or ""))[1].lower()
+    if ext in get_video_extensions():
+        return False
+    exts = extensions if extensions is not None else get_image_extensions()
+    norm = {str(e).lower() if str(e).startswith(".") else "." + str(e).lower()
+            for e in exts if e}
+    return ext in norm
 
 
 def ensure_photo_scores_columns(conn):
@@ -204,7 +396,8 @@ DEFAULT_CONFIG = {
         "api_endpoint": "/api/generate",
         "model": "qwen3.5:4b",
         "timeout": 200,
-        "temperature": 0.7,
+        # 深度评分温度：默认低温度以保证评分稳定可复现（0.1~0.2 可调）
+        "temperature": 0.15,
         "num_predict": 320,
         "num_ctx": 2048,
         # 关闭"思考"输出：Qwen3.5 等模型默认先输出推理再给答案，会污染 JSON。
@@ -212,6 +405,13 @@ DEFAULT_CONFIG = {
         "disable_think": True,
         "num_thread": 0,
         "repeat_penalty": 1.1,
+    },
+    # v1.5.8 轻量 AI 分类：与深度评分共用同一个已配置模型，仅缩小输入/输出预算
+    "classification": {
+        "max_side": 320,
+        "temperature": 0,
+        "num_predict": 96,
+        "disable_think": True,
     },
     "image_processing": {
         "max_side": 512,
@@ -265,10 +465,21 @@ DEFAULT_CONFIG = {
             "^高德地图", "^百度地图", "^路线", "^图表",
             "^Game_", "^Steam_", "^Nintendo"
         ],
-        "exclude_aspect_ratios": ["9:16", "16:9", "9:18", "18:9"],
+        # 极窄长的现代手机屏幕比例（含横屏倒数）；仍需 PNG/文件名/软件标签等辅助证据
+        "exclude_aspect_ratios": [
+            "9:16", "16:9", "9:18", "18:9",
+            "9:19.5", "19.5:9", "9:20", "20:9", "9:21", "21:9"
+        ],
         "exclude_resolutions": [
             "1080x1920", "1920x1080", "1440x2560", "2560x1440",
             "1080x2340", "2340x1080", "1080x2400", "2400x1080",
+            # 常见 iPhone / Android 手机屏幕分辨率（横竖版本）
+            "1170x2532", "2532x1170", "1284x2778", "2778x1284",
+            "1290x2796", "2796x1290", "1320x2868", "2868x1320",
+            "750x1334", "1334x750", "1125x2436", "2436x1125",
+            "1242x2688", "2688x1242", "1080x2412", "2412x1080",
+            "1260x2800", "2800x1260", "1440x3200", "3200x1440",
+            "1640x2360", "2360x1640",
             # 常见显示器/笔记本分辨率（屏幕截图的强特征）
             "1280x720", "720x1280", "1366x768", "768x1366",
             "2560x1080", "1080x2560", "2048x1152", "1152x2048",
@@ -302,6 +513,24 @@ DEFAULT_CONFIG = {
         "min_score_threshold": 0,
         "decay_factor": 0.15,
         "year_bonus_enabled": True,
+        # 年份公平奖励封顶：避免老旧普通照片压过近期高分照片
+        "year_bonus_per_year": 0.1,
+        "year_bonus_cap": 1.25,
+        # 深度评分四维权重（程序计算加权总分，忽略模型自报 score）
+        "dimension_weights": {
+            "emotion": 0.35,
+            "content": 0.30,
+            "composition": 0.20,
+            "lighting": 0.15,
+        },
+        # 严重问题惩罚/排除（模糊/过曝/遮挡/无主体等）
+        "severe_issue_penalty": 1.5,
+        "exclude_severe_issues": False,
+        "severe_issue_keywords": [
+            "模糊", "失焦", "过曝", "曝光过度", "过亮", "遮挡", "无主体",
+            "没有主体", "死黑", "黑屏", "严重噪点", "拍摄失误", "构图失衡",
+            "糊了", "高光溢出"
+        ],
         "scene_weights": {
             "landscape": 1.0, "portrait": 1.0, "food": 0.9, "pet": 0.9,
             "architecture": 0.95, "night": 0.85, "document": 0.3, "other": 0.7,
@@ -340,6 +569,8 @@ DEFAULT_CONFIG = {
         "enable_progress_estimate": True,
     },
     "photo_extensions": [".jpg", ".jpeg", ".png", ".webp", ".heic", ".bmp", ".tiff"],
+    # 视频文件一律忽略（即使被误写进 photo_extensions 也不会处理）
+    "video_extensions": list(DEFAULT_VIDEO_EXTENSIONS),
     "exclude_dirs": ["@eaDir", "#recycle", ".thumbnails", ".DS_Store", "@__thumb"],
 }
 
@@ -633,12 +864,30 @@ def _apply_migrations(cfg):
     # 迁移：移除误伤真实相机照片的排除正则
     # IMG_YYYYMMDD_HHMMSS(_BURST) 是小米/三星/谷歌相机的默认命名，不是截图
     _BAD_REGEXES = {"^IMG_\\d{8}_\\d{6}", "^IMG_\\d{8}_\\d{6}_BURST"}
-    fr = cfg.get("filter_rules", {})
+    fr = cfg.get("filter_rules")
+    if not isinstance(fr, dict):
+        fr = {}
+        cfg["filter_rules"] = fr
     regexes = fr.get("exclude_filename_regex")
     if isinstance(regexes, list):
         cleaned = [r for r in regexes if r not in _BAD_REGEXES]
         if len(cleaned) != len(regexes):
             fr["exclude_filename_regex"] = cleaned
+
+    # 迁移 v1.5.8 返工：补齐常见手机截图分辨率与极窄长屏幕比例。
+    # 老配置可能只有旧列表；并集追加缺失默认值，保留用户已有自定义项不覆盖。
+    default_fr = DEFAULT_CONFIG.get("filter_rules", {})
+    for key in ("exclude_aspect_ratios", "exclude_resolutions"):
+        default_vals = list(default_fr.get(key) or [])
+        cur_vals = fr.get(key)
+        if not isinstance(cur_vals, list):
+            fr[key] = default_vals
+        else:
+            merged = list(cur_vals)
+            for item in default_vals:
+                if item not in merged:
+                    merged.append(item)
+            fr[key] = merged
 
     # 迁移：默认视觉模型升级（v1.3.5）
     # 默认模型从 7B 的 qwen2.5vl:7b 换成 qwen3.5:4b（更小更快、同代更新的视觉理解）。
@@ -662,6 +911,37 @@ def _apply_migrations(cfg):
         for key, value in _default_cf.items():
             if key not in cf:
                 cf[key] = copy.deepcopy(value)
+
+    # 迁移 v1.5.8：轻量分类配置段 + 评分维度/年份封顶/严重问题惩罚默认值
+    _default_cls = DEFAULT_CONFIG.get("classification", {})
+    cls_cfg = cfg.get("classification")
+    if not isinstance(cls_cfg, dict) or not cls_cfg:
+        cfg["classification"] = copy.deepcopy(_default_cls)
+    else:
+        for key, value in _default_cls.items():
+            if key not in cls_cfg:
+                cls_cfg[key] = copy.deepcopy(value)
+
+    scoring_cfg = cfg.get("scoring")
+    if not isinstance(scoring_cfg, dict):
+        scoring_cfg = {}
+        cfg["scoring"] = scoring_cfg
+    for key, value in DEFAULT_CONFIG.get("scoring", {}).items():
+        if key not in scoring_cfg:
+            scoring_cfg[key] = copy.deepcopy(value)
+        elif isinstance(value, dict) and isinstance(scoring_cfg.get(key), dict):
+            for sub_key, sub_val in value.items():
+                if sub_key not in scoring_cfg[key]:
+                    scoring_cfg[key][sub_key] = copy.deepcopy(sub_val)
+
+    # 深度评分温度默认值调整：仅当仍是旧默认 0.7 时迁移为 0.15
+    ollama_cfg = cfg.setdefault("ollama", {})
+    if ollama_cfg.get("temperature") == 0.7:
+        ollama_cfg["temperature"] = DEFAULT_CONFIG.get("ollama", {}).get("temperature", 0.15)
+
+    # 视频忽略扩展名列表（老配置缺少时补齐）
+    if not isinstance(cfg.get("video_extensions"), list) or not cfg.get("video_extensions"):
+        cfg["video_extensions"] = list(DEFAULT_VIDEO_EXTENSIONS)
 
     # 项目中文名统一为「记忆相册」（project_name 非用户可配置项，迁移旧名称）
     cfg["project_name"] = "记忆相册"

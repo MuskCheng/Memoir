@@ -31,7 +31,7 @@ _ANALYSIS_MAX_PIXELS = 4_000_000
 _ANALYSIS_SIDE = 2560
 
 # ─── 配置加载 ────────────────────────────────────────────────────
-from config_module import load_config, DEFAULT_CONFIG
+from config_module import load_config, DEFAULT_CONFIG, DEFAULT_VIDEO_EXTENSIONS
 
 def _get_filter_config():
     """从 config_module 获取过滤配置，支持热加载"""
@@ -40,8 +40,14 @@ def _get_filter_config():
     default_fr = DEFAULT_CONFIG.get("filter_rules", {})
     cf = cfg.get("content_filter", {})
     default_cf = DEFAULT_CONFIG.get("content_filter", {})
-    
+    video_exts = {str(e).lower() for e in DEFAULT_VIDEO_EXTENSIONS}
+    for e in list(cfg.get("video_extensions") or []) + list(default_fr.get("video_extensions") or []):
+        s = str(e).lower()
+        if s:
+            video_exts.add(s if s.startswith(".") else "." + s)
+
     return {
+        "video_extensions": video_exts,
         "enabled": fr.get("enabled", default_fr.get("enabled", True)),
         "min_file_size": fr.get("min_file_size_kb", default_fr.get("min_file_size_kb", 50)) * 1024,
         "min_aspect_ratio": fr.get("min_aspect_ratio", default_fr.get("min_aspect_ratio", 0.20)),
@@ -179,20 +185,42 @@ def _is_animated_png(img_path: str) -> bool:
 
 def _check_exif_software(img_path: str, exclude_tags: list) -> bool:
     """检查EXIF中的Software标签是否在排除列表中"""
+    return bool(_get_exif_software(img_path, exclude_tags))
+
+
+def _get_exif_software(img_path: str, exclude_tags: list):
+    """返回命中的 EXIF Software 值（未命中返回 None）"""
     try:
         from PIL import ExifTags
         img = Image.open(img_path)
         exif = img.getexif()
-        
         for tag_id, value in exif.items():
             tag_name = ExifTags.TAGS.get(tag_id, tag_id)
             if tag_name == 'Software' and isinstance(value, str):
-                for tag in exclude_tags:
-                    if tag.lower() in value.lower():
-                        return True
-        return False
+                for tag in exclude_tags or []:
+                    if str(tag).lower() in value.lower():
+                        return value
+        return None
+    except Exception:
+        return None
+
+
+def _has_camera_exif(img) -> bool:
+    """判断图片是否带有相机厂商/机型 EXIF（用于降低截图误判）"""
+    try:
+        from PIL import ExifTags
+        exif = img.getexif()
+        tags = {ExifTags.TAGS.get(tag_id, tag_id) for tag_id in exif.keys()}
+        return bool(tags & {"Make", "Model"})
     except Exception:
         return False
+
+
+def _is_software_screenshot(value: str) -> bool:
+    if not value:
+        return False
+    low = str(value).lower()
+    return any(k in low for k in ("screenshot", "screen capture", "screen recording", "截图", "截屏"))
 
 
 def get_laplacian_variance(img_rgb: Image.Image) -> float:
@@ -439,6 +467,27 @@ def analyze_image_quality(img_path: str) -> dict:
             "filter_category": "not_found",
         }
     filename = os.path.basename(img_path)
+
+    # 视频文件完全忽略：绝不交给 Pillow 打开
+    ext_early = os.path.splitext(filename)[1].lower()
+    if ext_early in t.get("video_extensions", ()):
+        return {
+            "rule_pass": False,
+            "rule_enabled": True,
+            "file_size": file_size,
+            "width": None,
+            "height": None,
+            "aspect_ratio": None,
+            "blur_score": None,
+            "brightness": None,
+            "color_variance": None,
+            "text_density": None,
+            "binary_ratio": None,
+            "saturation": None,
+            "flat_area_ratio": None,
+            "reject_reasons": ["视频文件（已忽略）"],
+            "filter_category": "video",
+        }
     
     # 2. 文件大小检查
     if file_size < MIN_FILE_SIZE:
@@ -470,6 +519,8 @@ def analyze_image_quality(img_path: str) -> dict:
         img = Image.open(img_path)
         img.verify()        # 验证文件完整性
         img = Image.open(img_path)  # verify 后需重新打开
+        img_format = (img.format or "").upper()
+        has_camera_exif = _has_camera_exif(img)
         width, height = img.size    # 原始尺寸（用于截图/缩略图/宽高比判断）
         # JPEG 在解码阶段直接降采样，几乎不占额外内存
         if img.format == "JPEG" and width * height > _ANALYSIS_MAX_PIXELS:
@@ -512,20 +563,39 @@ def analyze_image_quality(img_path: str) -> dict:
     if aspect_ratio > MAX_ASPECT_RATIO:
         reject_reasons.append(f"宽高比异常({aspect_ratio:.2f} > {MAX_ASPECT_RATIO})")
     
-    # 检查是否为手机截图分辨率
-    if _check_aspect_ratio_in_list(aspect_ratio, t["exclude_aspect_ratios"]):
-        reject_reasons.append(f"疑似截图宽高比({aspect_ratio:.2f})")
-        filter_category = "screenshot"
-    
-    if _check_resolution_in_list(width, height, t["exclude_resolutions"]):
-        reject_reasons.append(f"疑似截图分辨率({width}x{height})")
-        filter_category = "screenshot"
-
-    # 8. EXIF软件标签检查
+    # 8. EXIF软件标签检查（先于截图判定，供截图辅助信号使用）
+    software_hit_value = None
     if t["exclude_software_tags"]:
-        if _check_exif_software(img_path, t["exclude_software_tags"]):
+        software_hit_value = _get_exif_software(img_path, t["exclude_software_tags"])
+        if software_hit_value:
             reject_reasons.append("EXIF软件标签匹配")
             filter_category = "edited"
+
+    # 8b. 手机截图判定：9:16 / 16:9 等宽高比也可能是正常拍摄/裁切比例，
+    # 单独出现时绝不直接判截图；必须配合截图文件名、截图软件标签，
+    # 或「PNG 且无相机厂商/机型 EXIF」等额外证据，避免误杀相机照片。
+    filename_screenshot = filter_category == "screenshot"
+    explicit_screenshot_signal = (
+        filename_screenshot or _is_software_screenshot(software_hit_value)
+    )
+    png_no_camera = img_format == "PNG" and not has_camera_exif
+    screenshot_aux = explicit_screenshot_signal or png_no_camera
+    aspect_hit = _check_aspect_ratio_in_list(aspect_ratio, t["exclude_aspect_ratios"])
+    resolution_hit = _check_resolution_in_list(width, height, t["exclude_resolutions"])
+    screenshot_detected = False
+    if aspect_hit and screenshot_aux:
+        reject_reasons.append(f"疑似截图宽高比({aspect_ratio:.2f})")
+        filter_category = "screenshot"
+        screenshot_detected = True
+    if resolution_hit and screenshot_aux:
+        reject_reasons.append(f"疑似截图分辨率({width}x{height})")
+        filter_category = "screenshot"
+        screenshot_detected = True
+    if resolution_hit and not screenshot_aux and not has_camera_exif:
+        # 精确命中常见屏幕分辨率且无相机厂商/机型 EXIF：作为截图强特征
+        reject_reasons.append(f"疑似截图分辨率({width}x{height})")
+        filter_category = "screenshot"
+        screenshot_detected = True
 
     # 9. 亮度检测
     brightness = get_brightness(img_rgb)
@@ -573,6 +643,10 @@ def analyze_image_quality(img_path: str) -> dict:
         if flat_area_ratio >= 0.45 and text_density < 1.5 and blur_score < 60:
             reject_reasons.append(f"疑似空场景/无主体(单色占比{flat_area_ratio:.2f})")
             filter_category = "empty"
+
+    # 截图判定优先于文档/遮挡等次级画面特征，保证 prescan_category 稳定为 screenshot
+    if screenshot_detected:
+        filter_category = "screenshot"
 
     rule_pass = len(reject_reasons) == 0
 

@@ -68,10 +68,10 @@ PYTHON_EXE = sys.executable
 # ─── 长任务与并发互斥 ──────────────────────────────────────────
 # 评分类任务可能持续数十小时，绝不能套用短超时（此前 600s 硬超时
 # 会把进行中的评分强杀，表现为"跑一段时间就自动停止"）
-LONG_ACTIONS = {"score_trial", "score_auto", "score_full", "score_run", "retry", "rescore", "build_index", "export"}
+LONG_ACTIONS = {"score_trial", "score_auto", "score_full", "score_run", "retry", "rescore", "rescan", "build_index", "export"}
 
 # 依赖 Ollama 模型的动作：模型未就绪时跳过本次调度（启动时会自动拉取模型）
-_MODEL_ACTIONS = {"score_auto", "score_full", "score_run", "retry", "rescore"}
+_MODEL_ACTIONS = {"score_auto", "score_full", "score_run", "retry", "rescore", "rescan"}
 QUICK_TIMEOUT = 600  # 快速操作超时（秒）
 
 # 全局互斥：同一时间只允许一个任务写入 SQLite（评分库不支持多写者并发）
@@ -100,6 +100,7 @@ ACTION_MAP = {
     "push_push": [PYTHON_EXE, "push.py", "push"],
     "retry": [PYTHON_EXE, "score.py", "retry"],
     "rescore": [PYTHON_EXE, "score.py", "rescore"],
+    "rescan": [PYTHON_EXE, "score.py", "rescan"],
     "export": None,  # 动态构建路径，见 app.py ProcessManager.start()
     "build_index": None,  # 动态构建，见 app.py ProcessManager.start()
 }
@@ -114,6 +115,7 @@ ACTION_LABELS = {
     "push_push": "选片并推送",
     "retry": "重试失败照片",
     "rescore": "补评语义字段（主体/景别/回忆价值）",
+    "rescan": "一键重新扫描（全库重评·当前模型·三阶段流水线）",
     "export": "导出评分结果",
     "build_index": "建立索引",
 }
@@ -128,6 +130,7 @@ ACTION_ICONS = {
     "push_push": "📡",
     "retry": "🔄",
     "rescore": "♻️",
+    "rescan": "🔁",
     "export": "📤",
     "build_index": "📑",
 }
@@ -139,6 +142,7 @@ class ProcessManager:
 
     def __init__(self, db_path=None):
         self._lock = threading.Lock()
+        self._start_lock = threading.Lock()
         self.db_path = db_path
         self.process = None
         self.running = False
@@ -181,6 +185,13 @@ class ProcessManager:
             "status_text": "空闲",
             "last_photo": "",
             "interrupted": False,
+            # v1.5.8 三阶段流水线进度（预检/分类/深评）
+            "stages": {
+                "prescan_pass": 0, "prescan_excluded": 0,
+                "class_landscape": 0, "class_portrait": 0,
+                "class_other": 0, "class_uncertain": 0,
+                "deep_done": 0, "deep_failed": 0,
+            },
         }
 
     def _parse_progress(self, line):
@@ -224,8 +235,11 @@ class ProcessManager:
             p["percent"] = 100
             p["status_text"] = f"✅ 索引完成 ({p['total']} 张)"
 
-        # 匹配: ✅ 7.5/10 | 描述 | 55.2s  (score.py 评分)
-        m = re.search(r'✅\s+[\d.]+/10\s*\|\s*(.+?)\s*\|\s*([\d.]+)s', line)
+        # 匹配: ✅ 7.5/10 | 描述 | 55.2s
+        # 或:   ✅ 7.5/10 | 描述 | 四维 ... | 55.2s  (score.py 评分)
+        m = re.search(
+            r'✅\s+[\d.]+/10\s*\|\s*([^|]+?)\s*\|.*?(\d+(?:\.\d+)?)s\s*$',
+            line.strip())
         if m:
             p["success"] += 1
             p["last_photo"] = m.group(1).strip()[:20]
@@ -241,6 +255,22 @@ class ProcessManager:
             p["avg_time"] = float(m.group(1))
             p["remaining_min"] = float(m.group(2))
 
+        # 匹配: 📈 预检 通过X/排除Y | 分类 景A/人B/其他C/不确定D | 深评 完成E/失败F | ...
+        m = re.search(
+            r'📈\s*预检\s*通过(\d+)/排除(\d+).*?分类\s*景(\d+)/人(\d+)/其他(\d+)/不确定(\d+).*?深评\s*完成(\d+)/失败(\d+)',
+            line)
+        if m:
+            p["stages"] = {
+                "prescan_pass": int(m.group(1)),
+                "prescan_excluded": int(m.group(2)),
+                "class_landscape": int(m.group(3)),
+                "class_portrait": int(m.group(4)),
+                "class_other": int(m.group(5)),
+                "class_uncertain": int(m.group(6)),
+                "deep_done": int(m.group(7)),
+                "deep_failed": int(m.group(8)),
+            }
+
         # 计算已用时间
         if self.start_time > 0:
             p["elapsed_min"] = round((time.time() - self.start_time) / 60, 1)
@@ -252,6 +282,11 @@ class ProcessManager:
         return p
 
     def start(self, action, cmd, label=None):
+        """启动后台进程（串行化检查与启动，避免并发重复启动）"""
+        with self._start_lock:
+            return self._start_locked(action, cmd, label=label)
+
+    def _start_locked(self, action, cmd, label=None):
         """启动后台进程（同步创建 Popen，后台线程读取输出解析进度）"""
         if self.running or (self.process and self.process.poll() is None):
             return {"success": False, "error": "已有任务正在运行"}
@@ -461,7 +496,11 @@ class ProcessManager:
         try:
             conn = sqlite3.connect(str(self.db_path))
             cur = conn.cursor()
-            cur.execute("SELECT COUNT(*) FROM photo_scores WHERE vlm_done = 0 AND vlm_error IS NULL")
+            cur.execute(
+                "SELECT COUNT(*) FROM photo_scores WHERE vlm_done = 0 "
+                "AND (vlm_error IS NULL OR vlm_error = '') "
+                "AND COALESCE(pipeline_status, '') NOT IN ('rule_failed', 'classified_other')"
+            )
             count = cur.fetchone()[0]
             conn.close()
             return count

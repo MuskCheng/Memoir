@@ -13,6 +13,9 @@ build/
 venv/
 .ven/
 
+# 测试代码不进入生产镜像
+tests/
+
 # Docker
 docker-compose.yml
 Dockerfile

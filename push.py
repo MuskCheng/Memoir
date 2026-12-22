@@ -33,9 +33,9 @@ if sys.platform == "win32":
     sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding="utf-8", errors="replace")
 
 # ─── 配置加载 ────────────────────────────────────────────────────
-from config_module import load_config, SCRIPT_DIR, CONFIG_FILE, \
+from config_module import load_config, SCRIPT_DIR, CONFIG_FILE, DEFAULT_CONFIG, \
     normalize_path as _normalize_path, convert_host_path as _convert_host_path, to_relative as _to_relative, \
-    normalize_multi_device_mode
+    normalize_multi_device_mode, normalize_scene, normalize_classification
 
 CFG = load_config()
 
@@ -142,10 +142,24 @@ def get_device_list():
     """获取所有设备名称列表"""
     return [d.get("name", "未命名") for d in _get_devices()]
 
-# 评分配置
-USE_SCORE_RANKING = CFG.get("scoring", {}).get("min_score_threshold", 0) > 0 or CFG.get("scoring", {}).get("year_bonus_enabled", True)
+# 评分配置：只要存在评分数据就按评分加权选片（分数差距必须实际影响概率）
+USE_SCORE_RANKING = True
 SCORE_MIN_THRESHOLD = CFG.get("scoring", {}).get("min_score_threshold", 0)
 SCORE_DECAY_FACTOR = CFG.get("scoring", {}).get("decay_factor", 0.15)
+
+
+def _scoring_section():
+    default_scoring = DEFAULT_CONFIG.get("scoring", {})
+    try:
+        cfg = load_config(auto_create=False)
+    except Exception:
+        cfg = CFG
+    scoring = (cfg or {}).get("scoring")
+    if not isinstance(scoring, dict):
+        scoring = CFG.get("scoring", {}) or {}
+    merged = dict(default_scoring)
+    merged.update(scoring)
+    return merged
 
 # ─── 水印配置 ────────────────────────────────────────────────────
 WATERMARK_ENABLED = CFG.get("image_processing", {}).get("watermark_enabled", True)
@@ -167,30 +181,42 @@ def load_score_db():
     try:
         conn = sqlite3.connect(SCORE_DB)
         conn.row_factory = sqlite3.Row
-        # 语义字段对老库可能不存在，缺列时退化为旧行为
-        try:
-            rows = conn.execute(
-                """SELECT file_path, vlm_score, vlm_scene, rule_pass,
-                          vlm_subject, vlm_shot, vlm_memory
-                   FROM photo_scores WHERE vlm_done = 1"""
-            ).fetchall()
-        except sqlite3.OperationalError:
-            rows = conn.execute(
-                "SELECT file_path, vlm_score, vlm_scene, rule_pass FROM photo_scores WHERE vlm_done = 1"
-            ).fetchall()
+        # 老库缺列时用 SELECT * 自动兼容（字段缺失按旧行为处理）
+        rows = conn.execute(
+            "SELECT * FROM photo_scores WHERE vlm_done = 1"
+        ).fetchall()
         conn.close()
-        
+
         score_map = {}
         name_map = {}
         for row in rows:
+            keys = set(row.keys())
+            def _col(name, default=""):
+                return row[name] if name in keys and row[name] is not None else default
             rel_path = _to_relative(row["file_path"], PHOTO_DIR)
+            pre_class = _col("vlm_class", "")
+            final_class = _col("vlm_final_class", "")
             entry = {
                 "score": row["vlm_score"],
                 "scene": row["vlm_scene"],
+                "scene_norm": normalize_scene(row["vlm_scene"], default="other") if row["vlm_scene"] else "",
                 "rule_pass": row["rule_pass"],
-                "subject": row["vlm_subject"] if "vlm_subject" in row.keys() else "",
-                "shot": row["vlm_shot"] if "vlm_shot" in row.keys() else "",
-                "memory": row["vlm_memory"] if "vlm_memory" in row.keys() else "",
+                "subject": _col("vlm_subject", ""),
+                "shot": _col("vlm_shot", ""),
+                "memory": _col("vlm_memory", ""),
+                "prescan_done": _col("prescan_done", 0),
+                "prescan_category": _col("prescan_category", ""),
+                "pre_class": pre_class,
+                "final_class": final_class,
+                "classification": final_class or pre_class,
+                "has_classification": bool(pre_class or final_class),
+                "issues": _col("vlm_issues", ""),
+                "severe": _col("vlm_severe", 0),
+                "emotion": row["vlm_emotion"] if "vlm_emotion" in keys else None,
+                "content": row["vlm_content"] if "vlm_content" in keys else None,
+                "composition": row["vlm_composition"] if "vlm_composition" in keys else None,
+                "lighting": row["vlm_lighting"] if "vlm_lighting" in keys else None,
+                "model": _col("vlm_model", ""),
             }
             score_map[rel_path] = entry
             # 文件名索引（跨平台兜底：目录结构不同时用文件名匹配）
@@ -211,18 +237,34 @@ def get_weighted_score(score_entry, file_path, shown_set):
         return 0  # 无评分的照片不应被选中
     
     base_score = score_entry.get("score", 5.0)
-    
-    # 评分权重（归一化到 0-1）
-    score_weight = base_score / 10.0
+    try:
+        base_score = max(0.0, min(10.0, float(base_score)))
+    except (TypeError, ValueError):
+        base_score = 5.0
+
+    # 评分权重：归一化后用平方放大分差，让高分照片显著更可能被选中
+    # （例如 9 分权重 0.81，5 分权重 0.25，明显拉开差距）
+    score_weight = (base_score / 10.0) ** 2
     
     # 去重惩罚
     decay = 1.0
     if file_path in shown_set:
         decay = SCORE_DECAY_FACTOR
-    
-    # 年份公平奖励（在 load_index 中处理）
-    # 这里只返回基础权重
-    return score_weight * decay
+
+    # 场景权重（对齐英文枚举，兼容旧中文场景值）
+    scene_weight = 1.0
+    scene_weights = _scoring_section().get("scene_weights", {}) or {}
+    raw_scene = score_entry.get("scene")
+    norm_scene = score_entry.get("scene_norm") or (normalize_scene(raw_scene, default="") if raw_scene else "")
+    if norm_scene:
+        try:
+            scene_weight = float(scene_weights.get(norm_scene, 1.0))
+        except (TypeError, ValueError):
+            scene_weight = 1.0
+        scene_weight = max(0.0, scene_weight)
+
+    # 年份公平奖励（在 pick_by_weighted_scores 中处理）
+    return score_weight * decay * scene_weight
 
 # ─── 无意义照片排除（见 filter.is_low_value_photo）────────────────
 CONTENT_FILTER_CFG = get_content_filter_config()
@@ -235,11 +277,65 @@ def is_excluded(score_entry, rel_path):
       2. 语义层：AI 判定的主体/景别/回忆价值无意义（见 config content_filter 段）
 
     返回 (是否排除, 原因)。语义信息缺失时（老数据）语义层一律放行。
+
+    新三阶段规则：
+      - 预检失败（rule_pass=0）永不入选（老数据 rule_pass 为空则放行）
+      - 分类 other 永不入选；uncertain 需深评最终分类为 landscape/portrait
+      - 老的未重评记录（无分类字段）继续可用
     """
+    scoring = _scoring_section()
+
+    # 规则层：预检未通过一律排除
+    rule_pass = score_entry.get("rule_pass")
+    if rule_pass == 0:
+        return True, "预检未通过（截图/文档/遮挡/低质量/视频等）"
+
+    # 分类闸门（新流水线记录）
+    if score_entry.get("has_classification") or score_entry.get("pre_class") or score_entry.get("final_class"):
+        pre_cls = score_entry.get("pre_class") or ""
+        final_cls = score_entry.get("final_class") or ""
+        if pre_cls:
+            pre_cls = normalize_classification(pre_cls, default="uncertain")
+        if final_cls:
+            final_cls = normalize_classification(final_cls, default="uncertain")
+        if pre_cls == "other" or final_cls == "other":
+            return True, "AI 分类为其他（非风景/人像）"
+        if final_cls in ("landscape", "portrait"):
+            pass
+        elif not final_cls and pre_cls in ("landscape", "portrait"):
+            pass
+        else:
+            return True, "分类不确定且深度结果非风景/人像"
+
+    # 严重问题排除（可选配置；默认按加权分已扣罚）
+    if scoring.get("exclude_severe_issues", False):
+        severe = score_entry.get("severe")
+        if not severe:
+            keywords = scoring.get("severe_issue_keywords", []) or []
+            issues = str(score_entry.get("issues", "") or "").lower()
+            if issues and issues not in ("无", "none"):
+                severe = any(str(k).lower() in issues for k in keywords if str(k).strip())
+        if severe:
+            return True, "存在严重问题（模糊/过曝/遮挡/无主体等）"
+
+    # 最低分阈值
+    try:
+        threshold = float(scoring.get("min_score_threshold", 0) or 0)
+    except (TypeError, ValueError):
+        threshold = 0.0
+    if threshold > 0:
+        score = score_entry.get("score")
+        if score is None:
+            return True, f"无评分（低于阈值 {threshold}）"
+        try:
+            if float(score) < threshold:
+                return True, f"评分 {score} 低于阈值 {threshold}"
+        except (TypeError, ValueError):
+            return True, f"评分无效（低于阈值 {threshold}）"
+
+    # 语义层判定（content_filter 开关控制）
     if not CONTENT_FILTER_CFG.get("enabled", True):
         return False, ""
-
-    # 语义层判定
     low_value, reason = is_low_value_photo(
         subject=score_entry.get("subject", ""),
         shot=score_entry.get("shot", ""),
@@ -248,11 +344,6 @@ def is_excluded(score_entry, rel_path):
     )
     if low_value:
         return True, reason
-
-    # 规则层判定：没跑过规则过滤的数据（rule_pass 为空）不排除，避免误伤
-    rule_pass = score_entry.get("rule_pass")
-    if CONTENT_FILTER_CFG.get("apply_to_push", True) and rule_pass == 0:
-        return True, "规则过滤未通过（截图/文档/遮挡/低质量等）"
 
     return False, ""
 
@@ -300,12 +391,22 @@ def pick_by_weighted_scores(candidates_by_year, shown_set, score_map, exclude_pa
 
             weight = get_weighted_score(score_entry, rel_path, shown_set)
 
-            # 年份公平：给历史年份更高权重
+            # 年份公平：给历史年份更高权重，但封顶（不能让低分老照片压过高分新照片）
+            scoring = _scoring_section()
             year_bonus = 1.0
-            if CFG.get("scoring", {}).get("year_bonus_enabled", True):
+            if scoring.get("year_bonus_enabled", True):
                 current_year = datetime.now().year
-                if year < current_year:
-                    year_bonus = 1.0 + (current_year - year) * 0.1
+                try:
+                    per_year = float(scoring.get("year_bonus_per_year", 0.1))
+                except (TypeError, ValueError):
+                    per_year = 0.1
+                try:
+                    bonus_cap = float(scoring.get("year_bonus_cap", 1.25))
+                except (TypeError, ValueError):
+                    bonus_cap = 1.25
+                bonus_cap = max(1.0, bonus_cap)
+                if isinstance(year, int) and year < current_year:
+                    year_bonus = min(bonus_cap, 1.0 + (current_year - year) * per_year)
 
             final_weight = weight * year_bonus
             all_candidates.append((photo_path, shoot_date, final_weight))

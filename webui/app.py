@@ -141,10 +141,23 @@ def load_config():
         import copy
         return copy.deepcopy(DEFAULT_CONFIG)
 
+def _empty_stages():
+    return {
+        "total": 0, "prescan_done": 0, "prescan_pass": 0, "prescan_excluded": 0,
+        "class_landscape": 0, "class_portrait": 0, "class_other": 0,
+        "class_uncertain": 0, "deep_done": 0, "deep_failed": 0, "deep_pending": 0,
+    }
+
+
 def get_db_stats():
+    base = {"total": 0, "done": 0, "pending": 0, "error": 0,
+            "completion_total": 0, "completion_rate": 0.0,
+            "stages": _empty_stages()}
     if not DB_PATH.exists():
-        return {"total": 0, "done": 0, "pending": 0, "error": 0}
-    stats = {"total": 0, "done": 0, "pending": 0, "error": 0}
+        return base
+    stats = {"total": 0, "done": 0, "pending": 0, "error": 0,
+             "completion_total": 0, "completion_rate": 0.0}
+    stages = _empty_stages()
     try:
         conn = sqlite3.connect(str(DB_PATH), timeout=10)
         try:
@@ -157,14 +170,74 @@ def get_db_stats():
                     stats["done"] = cnt
                 elif done == 0:
                     stats["pending"] = cnt
-            # 统计错误
-            cur.execute("SELECT COUNT(*) FROM photo_scores WHERE vlm_error IS NOT NULL")
+            # 统计错误（重评失败但保留旧结果的也算失败记录）
+            cur.execute("SELECT COUNT(*) FROM photo_scores WHERE vlm_error IS NOT NULL AND vlm_error != ''")
             stats["error"] = cur.fetchone()[0]
+
+            cols = {r[1] for r in cur.execute("PRAGMA table_info(photo_scores)").fetchall()}
+            stages["total"] = stats["total"]
+            if {"prescan_done", "pipeline_status", "vlm_class"} <= cols:
+                cur.execute(
+                    """SELECT
+                        SUM(CASE WHEN prescan_done = 1 THEN 1 ELSE 0 END),
+                        SUM(CASE WHEN prescan_done = 1 AND rule_pass = 1 THEN 1 ELSE 0 END),
+                        SUM(CASE WHEN pipeline_status = 'rule_failed'
+                                  OR (prescan_done = 1 AND COALESCE(rule_pass, 0) = 0) THEN 1 ELSE 0 END),
+                        SUM(CASE WHEN vlm_class = 'landscape' THEN 1 ELSE 0 END),
+                        SUM(CASE WHEN vlm_class = 'portrait' THEN 1 ELSE 0 END),
+                        SUM(CASE WHEN vlm_class = 'other' THEN 1 ELSE 0 END),
+                        SUM(CASE WHEN vlm_class = 'uncertain' THEN 1 ELSE 0 END),
+                        SUM(CASE WHEN vlm_done = 1 THEN 1 ELSE 0 END),
+                        SUM(CASE WHEN vlm_error IS NOT NULL AND vlm_error != '' THEN 1 ELSE 0 END),
+                        SUM(CASE WHEN vlm_done = 0
+                                  AND (vlm_error IS NULL OR vlm_error = '')
+                                  AND COALESCE(pipeline_status, '') NOT IN ('rule_failed', 'classified_other')
+                                 THEN 1 ELSE 0 END)
+                       FROM photo_scores"""
+                )
+                row = cur.fetchone()
+                keys = ["prescan_done", "prescan_pass", "prescan_excluded",
+                        "class_landscape", "class_portrait", "class_other", "class_uncertain",
+                        "deep_done", "deep_failed", "deep_pending"]
+                if row:
+                    for k, v in zip(keys, row):
+                        stages[k] = int(v or 0)
+                # 顶部「待处理」与阶段 deep_pending / ProcessManager 口径一致：
+                # 只统计仍可继续处理的照片，预检排除与分类 other 不计入
+                stats["pending"] = stages["deep_pending"]
+                # 完成率分母排除已终止记录（预检排除 + 分类 other）
+                terminal = stages["prescan_excluded"] + stages["class_other"]
+                completion_total = max(0, stats["total"] - terminal)
+                stats["completion_total"] = completion_total
+                if stats["total"] == 0:
+                    stats["completion_rate"] = 0.0
+                elif completion_total == 0:
+                    stats["completion_rate"] = 100.0
+                else:
+                    stats["completion_rate"] = min(100.0, round(
+                        stats["done"] * 100.0 / completion_total, 1))
+            else:
+                # 老库尚未迁移：尽力从旧字段推导阶段计数
+                cur.execute("SELECT COUNT(*) FROM photo_scores WHERE rule_pass = 1")
+                stages["prescan_pass"] = int(cur.fetchone()[0] or 0)
+                stages["prescan_done"] = stats["done"]
+                stages["deep_done"] = stats["done"]
+                stages["deep_failed"] = stats["error"]
+                cur.execute("SELECT COUNT(*) FROM photo_scores WHERE vlm_done = 0 AND (vlm_error IS NULL OR vlm_error = '')")
+                stages["deep_pending"] = int(cur.fetchone()[0] or 0)
+                stats["completion_total"] = stats["total"]
+                if stats["total"] == 0:
+                    stats["completion_rate"] = 0.0
+                else:
+                    stats["completion_rate"] = round(
+                        stats["done"] * 100.0 / stats["total"], 1)
         finally:
             conn.close()
+        stats.update(stages)
+        stats["stages"] = stages
         return stats
     except Exception:
-        return {"total": 0, "done": 0, "pending": 0, "error": 0}
+        return base
 
 def get_index_count():
     """读取索引文件行数（照片总数，不依赖数据库）"""
@@ -557,6 +630,7 @@ def api_stats():
     
     return jsonify({
         "stats": stats,
+        "stages": stats.get("stages", _empty_stages()),
         "db_size_kb": round(db_size / 1024, 1),
         "config": {
             "ollama_url": cfg.get("ollama", {}).get("base_url", ""),
@@ -1075,6 +1149,7 @@ def api_run_action(action):
         "push_push": [sys.executable, "push.py", "push"],
         "retry": [sys.executable, "score.py", "retry"],
         "rescore": [sys.executable, "score.py", "rescore"],
+        "rescan": [sys.executable, "score.py", "rescan"],
         "build_index": None,  # 在 start() 中动态构建命令
     }
     
@@ -1092,15 +1167,21 @@ def api_run_action(action):
     
     if action not in allowed_async:
         return jsonify({"success": False, "error": f"未知操作: {action}"}), 400
-    
-    # 长时间操作（评分/重试/重评）→ 后台异步执行
-    if action in ("score_full", "score_auto", "score_run", "retry", "rescore", "build_index"):
-        if process_mgr.running:
-            return jsonify({"success": False, "error": "已有任务正在运行，请等待或先停止"}), 409
-        from webui.scheduler import is_scheduler_busy
-        if is_scheduler_busy():
-            return jsonify({"success": False, "error": "定时任务正在执行中，请等待其完成后再手动操作"}), 409
-        return jsonify(process_mgr.start(action, allowed_async[action]))
+
+    from webui.scheduler import is_scheduler_busy
+    task_actions = {
+        "score_full", "score_auto", "score_run", "score_stats", "score_top",
+        "push_select", "push_push", "retry", "rescore", "rescan", "build_index",
+    }
+    # 任何评分/推送/重评任务运行期间，拒绝并发的其他评分/推送/任务（含同步短操作）
+    if action in task_actions and (process_mgr.running or is_scheduler_busy()):
+        return jsonify({"success": False, "error": "已有任务正在运行，请等待或先停止"}), 409
+
+    # 长时间操作（评分/重试/重评/全库重评）→ 后台异步执行
+    if action in ("score_full", "score_auto", "score_run", "retry", "rescore", "rescan", "build_index"):
+        result = process_mgr.start(action, allowed_async[action])
+        status = 409 if (not result.get("success") and "已有任务" in str(result.get("error", ""))) else 200
+        return jsonify(result), status
     
     # 短操作 → 同步执行
     result = run_command(allowed_async[action])
@@ -1298,7 +1379,7 @@ def api_toggle_task(task_id):
 @app.route("/api/scored-photos")
 def api_scored_photos():
     """已评分照片列表，支持排序和筛选"""
-    from config_module import get_db_schema_ddl
+    from config_module import normalize_scene
     cfg = load_config()
     db_path = Path(cfg.get("paths", {}).get("score_db", ""))
     
@@ -1331,8 +1412,18 @@ def api_scored_photos():
             where.append("vlm_score <= ?")
             params.append(max_score)
         if scene:
-            where.append("vlm_scene = ?")
-            params.append(scene)
+            # 英文枚举筛选同时兼容老数据中文场景值
+            scene_aliases = {
+                "landscape": ["风景", "风光", "自然"], "portrait": ["人物", "人像"],
+                "food": ["美食", "食物"], "pet": ["宠物", "动物"],
+                "architecture": ["建筑"], "night": ["夜景", "夜晚", "夜间"],
+                "document": ["文档", "资料", "屏幕"], "other": ["其他", "其它"],
+            }
+            norm_scene = normalize_scene(scene, default=scene)
+            vals = [norm_scene, scene] + scene_aliases.get(norm_scene, [])
+            vals = list(dict.fromkeys(vals))
+            where.append("vlm_scene IN (" + ",".join(["?"] * len(vals)) + ")")
+            params.extend(vals)
         if year:
             where.append("substr(shoot_date, 1, 4) = ?")
             params.append(year)
@@ -1366,7 +1457,7 @@ def api_scored_photos():
                 params + [limit, offset]
             ).fetchall()
 
-            # ── 可用场景列表（供前端下拉使用） ───────────────────
+            # ── 可用场景列表（归一化为英文枚举，供前端显示中文） ──
             scenes_raw = conn.execute(
                 "SELECT DISTINCT vlm_scene FROM photo_scores WHERE vlm_done = 1 AND vlm_scene IS NOT NULL AND vlm_scene != '' ORDER BY vlm_scene"
             ).fetchall()
@@ -1379,22 +1470,43 @@ def api_scored_photos():
             ).fetchall()
         finally:
             conn.close()
-        scenes = [r[0] for r in scenes_raw]
+        scenes = sorted({normalize_scene(r[0], default="other") for r in scenes_raw if r[0]})
         years = [r[0] for r in years_raw]
         
         photos = []
         for r in rows:
+            keys = set(r.keys())
+            def _col(name, default=""):
+                return r[name] if name in keys and r[name] is not None else default
+            raw_scene = _col("vlm_scene", "")
             photos.append({
                 "file_hash": r["file_hash"],
                 "file_name": r["file_name"],
                 "file_path": r["file_path"],
                 "score": r["vlm_score"],
-                "scene": r["vlm_scene"] or "",
+                "scene": normalize_scene(raw_scene, default="") if raw_scene else "",
+                "scene_raw": raw_scene,
                 "description": r["vlm_desc"] or "",
                 "tags": r["vlm_tags"] or "",
-                "highlights": r["vlm_highlights"] or "",
+                "highlights": _col("vlm_highlights", ""),
+                "issues": _col("vlm_issues", ""),
                 "shoot_date": r["shoot_date"] or "",
                 "scored_at": r["scored_at"] or "",
+                # v1.5.8 新字段（老记录缺失时为 None/空，前端优雅降级）
+                "classification": _col("vlm_final_class", "") or _col("vlm_class", ""),
+                "pre_classification": _col("vlm_class", ""),
+                "class_reason": _col("vlm_class_reason", ""),
+                "emotion": r["vlm_emotion"] if "vlm_emotion" in keys else None,
+                "content": r["vlm_content"] if "vlm_content" in keys else None,
+                "composition": r["vlm_composition"] if "vlm_composition" in keys else None,
+                "lighting": r["vlm_lighting"] if "vlm_lighting" in keys else None,
+                "subject": _col("vlm_subject", ""),
+                "shot": _col("vlm_shot", ""),
+                "memory": _col("vlm_memory", ""),
+                "model": _col("vlm_model", ""),
+                "class_model": _col("vlm_class_model", ""),
+                "class_at": _col("vlm_class_at", ""),
+                "severe": bool(_col("vlm_severe", 0)),
             })
         
         return jsonify({"photos": photos, "total": total, "scenes": scenes, "years": years})

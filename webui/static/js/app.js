@@ -106,10 +106,39 @@ var SCENE_LABELS = {
   other: '其他'
 };
 
+var SCENE_LEGACY_KEYS = {
+  '风景': 'landscape', '风光': 'landscape', '自然': 'landscape',
+  '人物': 'portrait', '人像': 'portrait',
+  '美食': 'food', '食物': 'food',
+  '宠物': 'pet', '动物': 'pet',
+  '建筑': 'architecture',
+  '夜景': 'night', '夜晚': 'night', '夜间': 'night',
+  '文档': 'document', '资料': 'document', '屏幕': 'document',
+  '其他': 'other', '其它': 'other'
+};
+
 function sceneLabel(scene) {
   if (scene == null) return '';
   var key = String(scene);
-  return Object.prototype.hasOwnProperty.call(SCENE_LABELS, key) ? SCENE_LABELS[key] : key;
+  if (Object.prototype.hasOwnProperty.call(SCENE_LABELS, key)) return SCENE_LABELS[key];
+  var mapped = SCENE_LEGACY_KEYS[key];
+  if (mapped && Object.prototype.hasOwnProperty.call(SCENE_LABELS, mapped)) {
+    return SCENE_LABELS[mapped];
+  }
+  return key;
+}
+
+var CLASS_LABELS = {
+  landscape: '风景', portrait: '人像', other: '其他', uncertain: '不确定',
+  '风景': '风景', '风光': '风景', '人像': '人像', '人物': '人像',
+  '其他': '其他', '其它': '其他', '不确定': '不确定'
+};
+
+function classLabel(cls) {
+  if (cls == null) return '';
+  var key = String(cls);
+  if (Object.prototype.hasOwnProperty.call(CLASS_LABELS, key)) return CLASS_LABELS[key];
+  return key;
 }
 
 /* ---------- about ---------- */
@@ -180,13 +209,42 @@ function loadDashboard() {
       document.getElementById('stat-total').textContent = data.stats.total;
       document.getElementById('stat-index-total').textContent = data.index_count || 0;
       document.getElementById('stat-done').textContent = data.stats.done;
-      var pct = data.stats.total > 0
-        ? (data.stats.done / data.stats.total * 100).toFixed(1) + '%'
-        : '0%';
+      var completionTotal = data.stats.completion_total != null
+        ? data.stats.completion_total : data.stats.total;
+      var pct;
+      if (data.stats.total > 0) {
+        var rate = data.stats.completion_rate != null
+          ? Number(data.stats.completion_rate)
+          : (completionTotal > 0 ? data.stats.done / completionTotal * 100 : 100);
+        pct = rate.toFixed(1) + '%';
+      } else {
+        pct = '0%';
+      }
       document.getElementById('stat-done-pct').textContent = '完成率 ' + pct;
       document.getElementById('stat-pending').textContent = data.stats.pending;
       document.getElementById('stat-error').textContent = data.stats.error;
+
+      var stageStats = data.stages || data.stats.stages || {};
+      var stagePrescan = document.getElementById('stage-prescan');
+      if (stagePrescan) {
+        stagePrescan.textContent = (stageStats.prescan_pass || 0) + ' / ' + (stageStats.prescan_excluded || 0);
+      }
+      var stageClass = document.getElementById('stage-class');
+      if (stageClass) {
+        stageClass.textContent = (stageStats.class_landscape || 0) + ' / ' +
+          (stageStats.class_portrait || 0) + ' / ' +
+          (stageStats.class_other || 0) + ' / ' +
+          (stageStats.class_uncertain || 0);
+      }
+      var stageDeep = document.getElementById('stage-deep');
+      if (stageDeep) {
+        stageDeep.textContent = (stageStats.deep_done || 0) + ' / ' +
+          (stageStats.deep_failed || 0) + ' / ' +
+          (stageStats.deep_pending || 0);
+      }
+
       document.getElementById('cfg-ollama-url').textContent = data.config.ollama_url;
+      if (data.config.ollama_model) currentOllamaModel = data.config.ollama_model;
 
       var odot = document.getElementById('ollama-status-dot');
       var otext = document.getElementById('ollama-status-text');
@@ -700,6 +758,37 @@ function copyLogs() {
   }
 }
 
+/* ---------- rescan confirm ---------- */
+
+var currentOllamaModel = '';
+
+function openRescanConfirm() {
+  var label = document.getElementById('rescan-model-label');
+  if (label) label.textContent = currentOllamaModel || '当前配置模型';
+  fetch('/api/stats')
+    .then(function (r) { return r.json(); })
+    .then(function (d) {
+      var m = d && d.config && d.config.ollama_model;
+      if (m) {
+        currentOllamaModel = m;
+        if (label) label.textContent = m;
+      }
+    })
+    .catch(function () {});
+  var modal = document.getElementById('rescan-modal');
+  if (modal) modal.classList.add('show');
+}
+
+function closeRescanModal() {
+  var modal = document.getElementById('rescan-modal');
+  if (modal) modal.classList.remove('show');
+}
+
+function confirmRescan() {
+  closeRescanModal();
+  runLongTask('rescan', document.getElementById('rescan-confirm-btn'));
+}
+
 /* ---------- actions ---------- */
 
 function runAction(action, btn) {
@@ -857,6 +946,30 @@ function updateProgress(data) {
   document.getElementById('p-errors').textContent = p.errors || 0;
   document.getElementById('p-last-photo').textContent = p.last_photo || '-';
 
+  var st = p.stages || {};
+  var stageActions = { rescan: 1, score_auto: 1, score_run: 1, score_full: 1, score_trial: 1, retry: 1, rescore: 1 };
+  var hasStageData = !!(st.prescan_pass || st.prescan_excluded || st.class_landscape ||
+    st.class_portrait || st.class_other || st.class_uncertain || st.deep_done || st.deep_failed);
+  var stagesEl = document.getElementById('progress-stages');
+  if (stagesEl) {
+    stagesEl.style.display = (hasStageData || stageActions[p.action]) ? 'flex' : 'none';
+  }
+  var psPrescan = document.getElementById('ps-prescan');
+  var psClassify = document.getElementById('ps-classify');
+  var psDeep = document.getElementById('ps-deep');
+  if (psPrescan) {
+    psPrescan.textContent = '通过 ' + (st.prescan_pass || 0) + ' / 排除 ' + (st.prescan_excluded || 0);
+  }
+  if (psClassify) {
+    psClassify.textContent = '风景 ' + (st.class_landscape || 0) +
+      ' / 人像 ' + (st.class_portrait || 0) +
+      ' / 其他 ' + (st.class_other || 0) +
+      ' / 不确定 ' + (st.class_uncertain || 0);
+  }
+  if (psDeep) {
+    psDeep.textContent = '完成 ' + (st.deep_done || 0) + ' / 失败 ' + (st.deep_failed || 0);
+  }
+
   document.getElementById('progress-source-badge').style.display =
     p.source === 'scheduled' ? 'inline' : 'none';
   document.getElementById('progress-title').textContent =
@@ -894,6 +1007,8 @@ function updateProgress(data) {
     loadDashboard();
     refreshPendingCount();
     loadTodayPush();
+    var galleryPage = document.getElementById('page-gallery');
+    if (galleryPage && galleryPage.classList.contains('active')) loadGallery();
   }
 }
 
@@ -1375,6 +1490,48 @@ function openPhotoDrawer(photo, trigger) {
   if (photo.scene) {
     metaBits.push('<span class="tag">' + escapeHtml(sceneLabel(photo.scene)) + '</span>');
   }
+  if (photo.classification) {
+    metaBits.push('<span class="tag">分类 ' + escapeHtml(classLabel(photo.classification)) + '</span>');
+  }
+  if (photo.model) {
+    metaBits.push('<span class="mono">' + escapeHtml(photo.model) + '</span>');
+  }
+
+  var dimDefs = [
+    ['emotion', '情绪价值'],
+    ['content', '内容'],
+    ['composition', '构图'],
+    ['lighting', '光影']
+  ];
+  var hasDims = dimDefs.some(function (d) { return photo[d[0]] != null; });
+  var dimsHtml = '';
+  if (hasDims) {
+    dimsHtml = '<section class="drawer-section"><div class="label">四维评分</div>' +
+      '<div class="drawer-dims">' +
+      dimDefs.map(function (d) {
+        var v = photo[d[0]];
+        return '<div class="drawer-dim">' +
+          '<span class="drawer-dim-label">' + d[1] + '</span>' +
+          '<span class="drawer-dim-value">' + (v != null ? Number(v).toFixed(1) : '—') + '</span>' +
+        '</div>';
+      }).join('') +
+      '</div></section>';
+  }
+  var classDetailHtml = '';
+  if (photo.classification || photo.class_reason) {
+    var classLines = [];
+    if (photo.classification) classLines.push('分类：' + escapeHtml(classLabel(photo.classification)));
+    if (photo.class_reason) classLines.push('理由：' + escapeHtml(photo.class_reason));
+    if (photo.pre_classification && photo.pre_classification !== photo.classification) {
+      classLines.push('初分类：' + escapeHtml(classLabel(photo.pre_classification)));
+    }
+    classDetailHtml = '<section class="drawer-section"><div class="label">AI 分类</div><p>' +
+      classLines.join('<br>') + '</p></section>';
+  }
+  var issuesText = photo.issues ? String(photo.issues).trim() : '';
+  var issuesHtml = (issuesText && issuesText !== '无')
+    ? '<section class="drawer-section"><div class="label">不足与问题</div><p>' + escapeHtml(issuesText) + '</p></section>'
+    : '';
 
   var mediaHtml = photo.file_hash
     ? '<div class="drawer-media"><img src="/api/photo/thumb?hash=' +
@@ -1389,6 +1546,7 @@ function openPhotoDrawer(photo, trigger) {
       '<span class="score-badge ' + scoreClass + '">' + scoreText + '</span>' +
     '</div>' +
     (metaBits.length ? '<div class="drawer-meta">' + metaBits.join('') + '</div>' : '') +
+    classDetailHtml + dimsHtml +
     '<section class="drawer-section"><div class="label">AI 描述</div><p>' +
       (photo.description ? escapeHtml(photo.description) : '<span class="drawer-empty">暂无描述</span>') +
     '</p></section>' +
@@ -1397,7 +1555,7 @@ function openPhotoDrawer(photo, trigger) {
     '</p></section>' +
     '<section class="drawer-section"><div class="label">亮点</div><p>' +
       (photo.highlights ? escapeHtml(photo.highlights) : '<span class="drawer-empty">暂无亮点</span>') +
-    '</p></section>';
+    '</p></section>' + issuesHtml;
 
   overlay.classList.add('show');
   overlay.setAttribute('aria-hidden', 'false');
@@ -2443,6 +2601,7 @@ function checkSetupNeeded() {
 function initModalDismissHandlers() {
   var overlays = [
     { id: 'photo-drawer', close: closePhotoDrawer },
+    { id: 'rescan-modal', close: closeRescanModal },
     { id: 'device-modal', close: closeDeviceModal },
     { id: 'cloud-modal', close: closeCloudModal },
     { id: 'task-modal', close: closeTaskModal }
