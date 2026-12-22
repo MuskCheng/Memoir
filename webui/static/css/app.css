@@ -1193,6 +1193,16 @@ input[type="number"] {
   word-break: break-word;
 }
 
+.today-device-time {
+  display: block;
+  margin-top: 4px;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .today-batch .today-thumb-sm {
   flex: 0 0 180px;
   width: 180px;

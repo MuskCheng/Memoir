@@ -1009,31 +1009,62 @@ function todayInfoHtml(item, includeDevice, deviceItems) {
   return html;
 }
 
-function buildTodayGroups(items) {
-  var groups = [];
-  var byBatch = {};
-  items.forEach(function (item) {
-    var bid = item.batch_id || '';
-    if (bid) {
-      if (!byBatch[bid]) {
-        byBatch[bid] = { batchId: bid, items: [], time: item.ts || '', mode: '' };
-        groups.push(byBatch[bid]);
+function buildTodayGroups(items, deviceOrder) {
+  // 按设备聚合：items 已按最新在前返回，每台设备只取首次出现的一条作为该设备最新记录
+  var entries = [];
+  var seen = {};
+  (items || []).forEach(function (item, idx) {
+    var device = item.device || '';
+    var key = device ? 'device:' + device : '__unknown__';
+    if (seen[key]) return;
+    seen[key] = true;
+    entries.push({ device: device, item: item, index: idx });
+  });
+
+  // 按配置页设备顺序排列；配置中已删除/未知的设备排最后并保持最新推送时间倒序
+  var orderMap = {};
+  var hasOrder = false;
+  if (deviceOrder && deviceOrder.length) {
+    deviceOrder.forEach(function (name, i) {
+      if (name && orderMap[name] === undefined) {
+        orderMap[name] = i;
+        hasOrder = true;
       }
-      var g = byBatch[bid];
-      g.items.push(item);
-      if (!g.mode && (item.mode === 'same' || item.mode === 'distinct')) g.mode = item.mode;
-    } else {
-      // 旧记录（无 batch_id）每条独立成组
-      groups.push({ batchId: '', items: [item], time: item.ts || '', mode: item.mode || '' });
+    });
+  }
+  if (hasOrder) {
+    entries.sort(function (a, b) {
+      var ai = a.device ? orderMap[a.device] : undefined;
+      var bi = b.device ? orderMap[b.device] : undefined;
+      var aKnown = ai !== undefined;
+      var bKnown = bi !== undefined;
+      if (aKnown && bKnown) return ai - bi;
+      if (aKnown !== bKnown) return aKnown ? -1 : 1;
+      return a.index - b.index;
+    });
+  }
+
+  var snapshot = entries.map(function (e) { return e.item; });
+  var mode = 'single';
+  if (snapshot.length > 1) {
+    var first = snapshot[0];
+    var sameBatch = !!first.batch_id && first.mode === 'same';
+    if (sameBatch) {
+      snapshot.forEach(function (it) {
+        if (it.mode !== 'same' || it.batch_id !== first.batch_id) sameBatch = false;
+      });
     }
-  });
-  groups.forEach(function (g) {
-    if (g.mode === 'same' || g.mode === 'distinct') {
-      // 同批次在 API 中按最新记录优先返回，组内还原为推送顺序
-      g.items.reverse();
-    }
-  });
-  return groups;
+    mode = sameBatch ? 'same' : 'distinct';
+  }
+
+  // API 返回的 items[0] 为快照中最新一条记录（按时间倒序首条必然属于快照）
+  var latestTime = items && items.length ? (items[0].ts || '') : '';
+  return [{
+    batchId: mode === 'same' ? (snapshot[0].batch_id || '') : '',
+    items: snapshot,
+    time: latestTime,
+    mode: mode
+  }];
 }
 
 function renderTodayGroup(group) {
@@ -1052,9 +1083,16 @@ function renderTodayGroup(group) {
 
   if (mode === 'distinct') {
     var rows = group.items.map(function (item) {
+      var itemTime = item.ts ? String(item.ts).slice(11, 16) : '';
+      var failed = item.success === false;
       return '<div class="today-distinct-row">' +
-        '<div class="today-device-cell"><span class="today-device-badge">' +
-          escapeHtml(item.device || '未知设备') + '</span></div>' +
+        '<div class="today-device-cell"><span class="today-device-badge' +
+          (failed ? ' is-failed' : '') + '">' +
+          escapeHtml(item.device || '未知设备') + '</span>' +
+          (itemTime
+            ? '<span class="today-device-time">' + escapeHtml(itemTime) + '</span>'
+            : '') +
+        '</div>' +
         todayThumbHtml(item, true) +
         todayInfoHtml(item, false) +
       '</div>';
@@ -1099,15 +1137,31 @@ function renderTodayDateOptions(dates, current, today) {
   if (current) sel.value = current;
 }
 
+function fetchTodayDeviceOrder() {
+  return fetch('/api/devices')
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (data) {
+      if (!data || !Array.isArray(data.configs)) return [];
+      return data.configs.map(function (d) {
+        return d && d.name ? String(d.name) : '';
+      }).filter(function (name) { return !!name; });
+    })
+    .catch(function () { return []; });
+}
+
 function loadTodayPush() {
   var body = document.getElementById('today-push-body');
   if (!body) return;
   var dateSel = document.getElementById('today-push-date');
   var selected = dateSel ? dateSel.value : '';
   var url = '/api/today-push' + (selected ? '?date=' + encodeURIComponent(selected) : '');
-  fetch(url)
-    .then(function (r) { return r.json(); })
-    .then(function (data) {
+  Promise.all([
+    fetch(url).then(function (r) { return r.json(); }),
+    fetchTodayDeviceOrder()
+  ])
+    .then(function (results) {
+      var data = results[0] || {};
+      var deviceOrder = results[1] || [];
       var currentDate = data.date || '';
       var today = data.today || '';
       renderTodayDateOptions(data.dates || [], currentDate, today);
@@ -1120,17 +1174,13 @@ function loadTodayPush() {
         return;
       }
 
-      var groups = buildTodayGroups(items);
+      var groups = buildTodayGroups(items, deviceOrder);
       var latest = groups[0];
-      var latestDevices = [];
-      latest.items.forEach(function (it) {
-        if (it.device && latestDevices.indexOf(it.device) === -1) latestDevices.push(it.device);
-      });
       var isToday = !today || currentDate === today;
       var metaParts = [(isToday ? '今日共 ' : currentDate + ' 共 ') + items.length + ' 次推送'];
-      if (latestDevices.length > 1) metaParts.push('最近 ' + latestDevices.length + ' 台设备');
+      if (latest.items.length > 1) metaParts.push('最近 ' + latest.items.length + ' 台设备');
       document.getElementById('today-push-meta').textContent = metaParts.join(' · ');
-      // 只展示最近一次推送结果：相同照片一张，不同照片按设备多张
+      // 按每台设备最新一次推送聚合展示：相同照片一张，不同照片每台一行
       body.innerHTML = '<div class="today-batches">' +
         renderTodayGroup(latest) +
       '</div>';
