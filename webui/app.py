@@ -1574,6 +1574,117 @@ def api_photo_thumb():
     resp.headers["Cache-Control"] = "public, max-age=86400"
     return resp
 
+@app.route("/api/today-push/thumb")
+def api_today_push_thumb():
+    """返回照片实际推送到设备的处理画面（裁切 / 缩放 / 水印后），供「今日推送」确认取景范围。
+
+    优先读取 push.py 推送时缓存的 DATA_DIR/pushed_cache/<md5(rel_path)>.jpg（即实际发送的图片）；
+    旧历史记录没有缓存时，按当前智能裁切规则即时生成同样的 4:3 取景画面（不含水印）作为兜底。
+    """
+    from io import BytesIO
+    from config_module import normalize_path as _norm, pushed_cache_file
+
+    rel = _norm(str(request.args.get("rel_path") or "").strip())
+    if not rel:
+        return ("missing rel_path", 400)
+    if rel.startswith("/") or ".." in rel.split("/") or ":" in rel:
+        return ("bad rel_path", 400)
+    rel = rel.lstrip("/")
+
+    cache = pushed_cache_file(rel)
+    if cache.is_file():
+        try:
+            data = cache.read_bytes()
+        except Exception:
+            data = b""
+        if data:
+            resp = app.response_class(data, mimetype="image/jpeg")
+            resp.headers["Cache-Control"] = "public, max-age=86400"
+            return resp
+
+    cfg = load_config()
+    photo_dir = cfg.get("paths", {}).get("photo_dir", "")
+    if not photo_dir:
+        return ("photo dir missing", 404)
+    abs_path = os.path.normpath(os.path.join(photo_dir, rel))
+    try:
+        root = os.path.realpath(photo_dir)
+        real = os.path.realpath(abs_path)
+        if os.path.commonpath([root, real]) != root or not os.path.isfile(real):
+            return ("file missing", 404)
+    except Exception:
+        return ("file missing", 404)
+
+    try:
+        from PIL import Image
+        from orientation import exif_transpose
+        ip = cfg.get("image_processing", {}) or {}
+        out_w = int(ip.get("output_width", 400) or 400)
+        out_h = int(ip.get("output_height", 300) or 300)
+        img = Image.open(real)
+        img, _, _ = exif_transpose(img, logger=app.logger, label=os.path.basename(real))
+        if img.mode not in ("RGB",):
+            img = img.convert("RGB")
+
+        img_w, img_h = img.size
+        target_ratio = float(out_w) / float(out_h)
+        left, top = 0, 0
+        new_w, new_h = img_w, img_h
+        try:
+            import smart_crop
+            enabled = ip.get("smart_crop", True)
+            if isinstance(enabled, str):
+                enabled = enabled.strip().lower() not in ("0", "false", "no", "off", "")
+            if enabled:
+                faces = smart_crop.detect_faces(img, cfg=ip)
+                pos = None
+                try:
+                    db_path = Path(cfg.get("paths", {}).get("score_db", ""))
+                    if db_path.exists():
+                        conn = sqlite3.connect(str(db_path), timeout=5)
+                        try:
+                            row = conn.execute(
+                                "SELECT vlm_subject_pos FROM photo_scores "
+                                "WHERE (file_path = ? OR file_name = ?) "
+                                "AND vlm_subject_pos IS NOT NULL AND vlm_subject_pos != '' LIMIT 1",
+                                (rel, os.path.basename(rel))).fetchone()
+                        finally:
+                            conn.close()
+                        if row and row[0]:
+                            pos = smart_crop.parse_subject_pos(row[0])
+                except Exception:
+                    pos = None
+                plan = smart_crop.compute_crop_plan(
+                    img_w, img_h, out_w, out_h,
+                    faces=faces, vlm_subject_pos=pos, cfg=ip)
+                left, top = int(plan["left"]), int(plan["top"])
+                new_w, new_h = int(plan["width"]), int(plan["height"])
+            else:
+                if img_w / img_h > target_ratio:
+                    new_w = int(img_h * target_ratio)
+                    left = (img_w - new_w) // 2
+                elif img_w / img_h < target_ratio:
+                    new_h = int(img_w / target_ratio)
+                    top = (img_h - new_h) // 2
+        except Exception:
+            if img_w / img_h > target_ratio:
+                new_w = int(img_h * target_ratio)
+                left = (img_w - new_w) // 2
+            elif img_w / img_h < target_ratio:
+                new_h = int(img_w / target_ratio)
+                top = (img_h - new_h) // 2
+
+        img = img.crop((left, top, left + new_w, top + new_h)).resize(
+            (out_w, out_h), Image.LANCZOS)
+        buf = BytesIO()
+        img.save(buf, format="JPEG", quality=80, optimize=True)
+    except Exception:
+        return ("thumbnail error", 500)
+
+    resp = app.response_class(buf.getvalue(), mimetype="image/jpeg")
+    resp.headers["Cache-Control"] = "public, max-age=86400"
+    return resp
+
 @app.route("/api/today-push")
 def api_today_push():
     """指定日期（默认今日）推送的照片及其 AI 识别信息（供面板"今日推送"卡片展示）。

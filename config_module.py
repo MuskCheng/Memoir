@@ -17,6 +17,7 @@ import os
 import sys
 import json
 import copy
+import hashlib
 from pathlib import Path
 
 # ─── 路径 ───────────────────────────────────────────────
@@ -45,6 +46,26 @@ def get_version():
 def normalize_path(path):
     """标准化路径为正斜杠格式（统一分隔符）"""
     return path.replace('\\', '/')
+
+
+def get_data_dir():
+    """运行时数据目录（Docker 下由 DATA_DIR 指定，本地默认项目下 data/）。"""
+    data_dir = os.environ.get("DATA_DIR")
+    if data_dir:
+        return Path(data_dir)
+    return SCRIPT_DIR / "data"
+
+
+def pushed_cache_dir():
+    """已推送处理后图片的缓存目录（供面板「今日推送」展示实际发送的裁切范围）。"""
+    return get_data_dir() / "pushed_cache"
+
+
+def pushed_cache_file(rel_path):
+    """按照片相对路径返回推送图片缓存文件路径（md5 命名，避免路径穿越）。"""
+    rel = normalize_path(str(rel_path or "").strip()).lstrip("/")
+    digest = hashlib.md5(rel.encode("utf-8")).hexdigest()
+    return pushed_cache_dir() / (digest + ".jpg")
 
 
 def convert_host_path(file_path):

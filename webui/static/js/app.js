@@ -1042,6 +1042,14 @@ function todayModeInfo(mode) {
 
 function todayThumbHtml(item, small) {
   var cls = 'today-thumb' + (small ? ' today-thumb-sm' : '');
+  if (item.rel_path) {
+    // v1.5.10：直接展示实际推送到设备的画面（裁切/缩放/水印后），方便确认取景范围
+    var url = '/api/today-push/thumb?rel_path=' + encodeURIComponent(item.rel_path);
+    if (item.ts) url += '&v=' + encodeURIComponent(item.ts);
+    return '<div class="' + cls + '"><img src="' + url +
+      '" loading="lazy" alt="实际推送画面" title="实际推送画面（裁切/缩放/水印后）" onerror="this.parentElement.classList.add(\'is-missing\'); this.remove();">' +
+      '<span class="today-thumb-fallback">无缩略图</span></div>';
+  }
   if (item.file_hash) {
     var size = small ? 480 : 960;
     return '<div class="' + cls + '"><img src="/api/photo/thumb?hash=' +

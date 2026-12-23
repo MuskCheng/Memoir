@@ -39,6 +39,7 @@ if sys.platform == "win32":
 # ─── 配置加载 ────────────────────────────────────────────────────
 from config_module import load_config, SCRIPT_DIR, CONFIG_FILE, DEFAULT_CONFIG, \
     normalize_path as _normalize_path, convert_host_path as _convert_host_path, to_relative as _to_relative, \
+    pushed_cache_file, pushed_cache_dir, \
     normalize_multi_device_mode, normalize_scene, normalize_classification
 
 CFG = load_config()
@@ -549,6 +550,50 @@ def _push_history_file():
     data_dir = Path(os.environ.get("DATA_DIR", SCRIPT_DIR / "data"))
     return data_dir / "push_history.json"
 
+def cache_pushed_image(rel_path, output_path=None):
+    """把本次实际推送的处理后图片（裁切/缩放/水印后）缓存到 DATA_DIR/pushed_cache。
+
+    面板「今日推送」通过 /api/today-push/thumb 展示该缓存，所见即实际发送到设备的画面。
+    缓存失败只记录警告，不影响推送流程。
+    """
+    try:
+        rel = _normalize_path(str(rel_path or "").strip()).lstrip("/")
+        if not rel:
+            return None
+        src = output_path or OUTPUT_FILE
+        if not os.path.isfile(src):
+            return None
+        target = pushed_cache_file(rel)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_suffix(".jpg.tmp")
+        with open(src, "rb") as f:
+            data = f.read()
+        with open(tmp, "wb") as f:
+            f.write(data)
+        os.replace(tmp, target)
+        return str(target)
+    except Exception as e:
+        log.warning(f"缓存推送图片失败（不影响推送）: {e}")
+        return None
+
+
+def cleanup_pushed_cache(max_age_days=PUSH_HISTORY_KEEP_DAYS + 1):
+    """清理超过保留期的推送图片缓存（仅限本程序创建的 pushed_cache/*.jpg）。"""
+    try:
+        cache_dir = pushed_cache_dir()
+        if not cache_dir.is_dir():
+            return
+        cutoff = datetime.now().timestamp() - max_age_days * 86400
+        for item in cache_dir.glob("*.jpg"):
+            try:
+                if item.stat().st_mtime < cutoff:
+                    item.unlink()
+            except OSError:
+                continue
+    except Exception as e:
+        log.debug(f"清理推送图片缓存失败: {e}")
+
+
 def record_push_history(rel_path, shoot_date="", device_name="", success=True,
                         mode="single", batch_id="", error=""):
     """追加一条推送记录（原子写，仅保留最近 N 天）
@@ -590,6 +635,7 @@ def record_push_history(rel_path, shoot_date="", device_name="", success=True,
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(entries, f, ensure_ascii=False, indent=2)
         os.replace(tmp, history_file)
+        cleanup_pushed_cache()
         log.info(f"已记录推送历史: {rel_path}")
     except Exception as e:
         log.warning(f"记录推送历史失败（不影响推送流程）: {e}")
@@ -1017,6 +1063,8 @@ def get_history_image(output_path=None, mark_shown=True, exclude_paths=None):
         return None
 
     rel_path = _to_relative(selected_photo, PHOTO_DIR)
+    # 缓存本次实际发送的处理后图片（面板今日推送用于确认实际裁切范围）
+    cache_pushed_image(rel_path, target_output)
     # 6. 更新已推送记录（保存相对路径，确保跨平台兼容）
     if mark_shown:
         shown_set.add(rel_path)
@@ -1210,6 +1258,7 @@ def push_specific_photo(rel_path, device_name):
                             batch_id=batch_id, error="图片处理失败")
         return False
 
+    cache_pushed_image(rel, OUTPUT_FILE)
     ok = push_to_device(OUTPUT_FILE, device_cfg)
     if ok:
         mark_photo_shown(rel)
