@@ -64,6 +64,58 @@ docker compose exec ollama ollama pull qwen3.5:4b
 > **镜像构建说明**：项目包含 `Dockerfile`，首次执行 `docker compose up -d` 会自动构建镜像。
 > 也可提前单独构建：`docker compose build`
 
+### 手动上传部署（不通过 Git，v1.5.11）
+
+如果通过 NAS 文件管理器、SCP 等方式把项目手动上传到 NAS，再在项目目录执行 `docker compose up -d --build`，按下面清单取舍：
+
+**需要上传的文件/目录（最小可运行集合）**
+
+```text
+Dockerfile
+docker-compose.yml
+.dockerignore
+requirements.txt
+config_module.py
+filter.py
+orientation.py
+push.py
+score.py
+smart_crop.py
+models/face_detection_yunet_2023mar.onnx
+webui/app.py
+webui/health.py
+webui/scheduler.py
+webui/templates/index.html
+webui/static/css/app.css
+webui/static/js/app.js
+ark-pixel-12px-monospaced-zh_cn.ttf
+```
+
+> `README.md`、`DESIGN.md`、`docs/`、`LICENSE`、`.env.example` 不影响运行，可传可不传。
+
+**必须排除（不要上传）**
+
+| 文件/目录 | 原因 |
+|---|---|
+| `.env` | 含本机 API Key / 设备 MAC 等敏感配置；NAS 使用自己的 `.env` 或环境变量 |
+| `config.json` | 本机配置（含设备密钥与本机路径）；NAS 的配置在 `data/config.json`，首次运行自动生成 |
+| `data/` | 本机运行数据（评分库、定时任务、推送历史、`pushed_cache/`）；不要覆盖 NAS 的 data |
+| `.workbuddy/` | 开发期项目记忆与任务书，非运行所需 |
+| `.git/` | Git 历史，手动上传不需要（镜像构建也会排除） |
+| `tests/` | 开发测试代码，生产镜像 `.dockerignore` 已排除 |
+| `__pycache__/`、`*.pyc`、`*.pyo`、`.pytest_cache/` | Python / pytest 缓存 |
+| `photopush.log`、`*.log` | 运行日志，容器会自动重建 |
+| `zectrix_today.jpg`、`zectrix_shown.txt`、`zectrix_photo_index.txt`、`push_history.json`、`pushed_cache/` | 运行时产物 |
+| `.DS_Store`、`Thumbs.db`、`*.tmp`、`*.swp` | 系统 / 编辑器临时文件 |
+| `.vscode/`、`.idea/`、`.claude/` | 本地编辑器配置 |
+
+**注意**
+
+- `models/face_detection_yunet_2023mar.onnx` 必须一起上传：缺少时推送会退回 Haar 级联，人脸检测效果会变差。
+- 字体 `ark-pixel-12px-monospaced-zh_cn.ttf` 必须放在项目根目录：中文日期水印需要它（Git 仓库不存字体，手动部署需单独补上）。
+- 如果要把本机评分数据迁移到 NAS，只在**备份后**把 `data/zectrix_scores.sqlite` 等必要文件单独拷到 NAS 的 data 目录，不要整个 `data/` 覆盖。
+- 上传完成后在项目目录执行 `mkdir -p photos data`（如尚未创建）和 `docker compose up -d --build`；NAS 上已有的 `.env`、`data/` 不要被覆盖。
+
 打开浏览器访问 **http://NAS_IP:5000**，首次启动会自动弹出设置向导。
 
 > **有 NVIDIA GPU？** 编辑 `docker-compose.yml`，取消 Ollama 服务中 `deploy` 部分的注释，安装 [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html) 后重启。

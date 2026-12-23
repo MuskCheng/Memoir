@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
-"""Version / documentation / deployment contract checks for v1.5.10."""
+"""Version / documentation / deployment contract checks for v1.5.11."""
 
 from conftest import ROOT
 
 
-def test_version_is_1_5_10():
-    assert (ROOT / "VERSION").read_text(encoding="utf-8").strip() == "1.5.10"
+def test_version_is_1_5_11():
+    assert (ROOT / "VERSION").read_text(encoding="utf-8").strip() == "1.5.11"
 
 
 def test_docs_cover_v158_features():
@@ -13,14 +13,15 @@ def test_docs_cover_v158_features():
     design = (ROOT / "DESIGN.md").read_text(encoding="utf-8")
     guide = (ROOT / "docs" / "local-operation-guide.md").read_text(encoding="utf-8")
 
-    assert "1.5.10" in readme
+    assert "1.5.11" in readme
     for token in ("三阶段", "一键重新扫描", "确认重新扫描", "全库重评", "rescan",
                   "landscape", "portrait", "other",
                   "uncertain", "emotion", "content", "composition", "lighting",
                   "min_score_threshold", "year_bonus_cap", "scene_weights",
                   "severe_issue_penalty", "video_extensions", "EXIF",
                   "智能裁切", "smart_crop", "人脸", "opencv-python-headless",
-                  "face_detection_yunet_2023mar.onnx", "水印避让", "实际推送画面"):
+                  "face_detection_yunet_2023mar.onnx", "水印避让", "实际推送画面",
+                  "手动上传部署", "最小可运行集合", "pushed_cache"):
         assert token in readme, token
 
     assert "v1.5.10" in design
